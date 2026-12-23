@@ -130,7 +130,16 @@ a {
   display: grid;
   place-items: center;
   color: #a5b4fc;
+  overflow: hidden;
   box-shadow: 0 12px 32px rgba(99, 102, 241, 0.22);
+}
+
+.brand-logo img,
+.topbar-badge img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 
 .brand-logo.sm {
@@ -599,6 +608,7 @@ a {
   display: grid;
   place-items: center;
   color: #a5b4fc;
+  overflow: hidden;
   flex-shrink: 0;
 }
 

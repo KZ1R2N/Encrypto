@@ -376,7 +376,7 @@ function renderLoadingScreen() {
   appRoot.innerHTML = `
     <main class="screen screen-centered">
       <div class="brand-hero">
-        <div class="brand-logo">${icons.shieldLock(34)}</div>
+        <div class="brand-logo"><img src="./icon.png" alt="Encrypto" /></div>
         <h1 class="brand-title">Encrypto</h1>
         <div class="row-gap" style="margin-top:8px;">
           <div class="spinner"></div>
@@ -395,7 +395,7 @@ function renderLoginScreen() {
   appRoot.innerHTML = `
     <main class="screen screen-centered">
       <div class="brand-hero">
-        <div class="brand-logo">${icons.shieldLock(36)}</div>
+        <div class="brand-logo"><img src="./icon.png" alt="Encrypto" /></div>
         <h1 class="brand-title">Encrypto</h1>
         <p class="brand-subtitle">
           Zero-knowledge password vault with client-side AES-256-GCM encryption and biometric protection.
@@ -815,7 +815,7 @@ function renderLockScreen(errorMessage = '') {
   appRoot.innerHTML = `
     <main class="screen screen-centered">
       <div class="brand-hero">
-        <div class="brand-logo sm">${icons.shieldLock(28)}</div>
+        <div class="brand-logo sm"><img src="./icon.png" alt="Encrypto" /></div>
         <h1 class="brand-title" style="font-size:24px;">Encrypto Locked</h1>
         <p class="brand-subtitle">${escapeHtml(state.user?.email || '')}</p>
       </div>
@@ -965,7 +965,7 @@ function renderVaultScreen() {
     <main class="screen">
       <header class="topbar">
         <div class="topbar-title-group">
-          <div class="topbar-badge">${icons.shieldLock(20)}</div>
+          <div class="topbar-badge"><img src="./icon.png" alt="Encrypto" /></div>
           <div style="min-width:0;">
             <h1>Encrypto</h1>
             <div class="topbar-sub">
