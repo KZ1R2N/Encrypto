@@ -67,7 +67,7 @@ jobs:
           echo "$KEYSTORE_INFO"
           echo "------------------------------------------------------------"
           echo "Verified from signed APK (app-debug.apk):"
-          APK_CERT_INFO="$(keytool -printcert -jarfile android/app/build/outputs/apk/debug/app-debug.apk | grep -E 'SHA1:|SHA256:')"
+          APK_CERT_INFO="$("${ANDROID_HOME}/build-tools/34.0.0/apksigner" verify --print-certs android/app/build/outputs/apk/debug/app-debug.apk)"
           echo "$APK_CERT_INFO"
           echo "============================================================"
           {
@@ -75,7 +75,7 @@ jobs:
             echo ""
             echo "- **Package ID:** \`com.kz1r2n.encrypto\`"
             echo '```'
-            echo "$APK_CERT_INFO"
+            echo "$KEYSTORE_INFO"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
