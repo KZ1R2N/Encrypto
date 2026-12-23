@@ -4,4 +4,6 @@
     <string name="title_activity_main">Encrypto</string>
     <string name="package_name">com.kz1r2n.encrypto</string>
     <string name="custom_url_scheme">com.kz1r2n.encrypto</string>
+    <string name="accessibility_service_label">Encrypto Notification Assistant</string>
+    <string name="accessibility_service_description">Detects websites and apps to show quiet notification panel prompts for copying or saving passwords alongside Google Password Manager. Never reads or stores plaintext passwords.</string>
 </resources>

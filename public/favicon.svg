@@ -1,11 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
-  <rect width="64" height="64" rx="16" fill="#0f172a"/>
-  <path d="M32 10L50 18V31C50 42.8 42.3 52.6 32 56C21.7 52.6 14 42.8 14 31V18L32 10Z" fill="url(#g)" fill-opacity="0.18" stroke="url(#g)" stroke-width="3" stroke-linejoin="round"/>
-  <rect x="24" y="30" width="16" height="13" rx="3" fill="url(#g)"/>
-  <path d="M27 30V26C27 23.2 29.2 21 32 21C34.8 21 37 23.2 37 26V30" stroke="#e2e8f0" stroke-width="2.8" stroke-linecap="round"/>
-  <circle cx="32" cy="36.5" r="2" fill="#090d16"/>
+  <rect width="64" height="64" rx="16" fill="#090d16"/>
+  <path d="M32 8L51 16V30.5C51 43 42.9 53.2 32 57C21.1 53.2 13 43 13 30.5V16L32 8Z" fill="url(#g)" fill-opacity="0.16" stroke="url(#g)" stroke-width="2.8" stroke-linejoin="round"/>
+  <rect x="24" y="27" width="16" height="12" rx="2.8" fill="#e2e8f0"/>
+  <path d="M27.2 27V23.5C27.2 20.8 29.3 18.7 32 18.7C34.7 18.7 36.8 20.8 36.8 23.5V27" stroke="#e2e8f0" stroke-width="2.6" stroke-linecap="round"/>
+  <circle cx="32" cy="33" r="1.8" fill="#090d16"/>
+  <text x="32" y="48.5" text-anchor="middle" fill="#a7f3d0" font-family="system-ui, -apple-system, sans-serif" font-size="8.2" font-weight="800" letter-spacing="0.8">R2N</text>
   <defs>
-    <linearGradient id="g" x1="14" y1="10" x2="50" y2="56" gradientUnits="userSpaceOnUse">
+    <linearGradient id="g" x1="13" y1="8" x2="51" y2="57" gradientUnits="userSpaceOnUse">
       <stop stop-color="#818cf8"/>
       <stop offset="1" stop-color="#10b981"/>
     </linearGradient>

@@ -106,8 +106,8 @@ export function mountPasswordGenerator(container, { onApply = null, onCopied = n
     });
 
     container.querySelector('[data-gen-copy]').addEventListener('click', async () => {
-      await copyToClipboard(currentPassword);
-      onCopied?.('Generated password copied');
+      await copyToClipboard(currentPassword, { sensitive: true });
+      onCopied?.('Generated password copied (hidden)');
     });
 
     const applyBtn = container.querySelector('[data-gen-apply]');

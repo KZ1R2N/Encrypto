@@ -29,7 +29,22 @@ import {
   clearLocalSecurityData,
   copyToClipboard,
 } from './services/security.js';
-import { evaluatePasswordStrength } from './services/passwordGenerator.js';
+import {
+  evaluatePasswordStrength,
+  generateStrongPassword,
+} from './services/passwordGenerator.js';
+import {
+  syncAssistantIndex,
+  clearAssistantIndex,
+  getAssistantStatus,
+  requestAssistantNotificationPermission,
+  openAccessibilitySettings,
+  openAppDetailsSettings,
+  openNotificationSettings,
+  consumePendingAssistantAction,
+  listenAssistantActions,
+  minimizeToPreviousApp,
+} from './services/assistant.js';
 import { icons } from './ui/icons.js';
 import { mountPinPad } from './ui/pinPad.js';
 import { mountPasswordGenerator } from './ui/passwordGeneratorModal.js';
@@ -47,9 +62,11 @@ const state = {
   user: null,
   vaultMeta: null,
   securityConfig: null,
+  assistantStatus: null,
   cryptoKey: null,
   masterPassword: null, // Held strictly in RAM while unlocked; wiped immediately on lock/sign-out
   items: [],
+  itemsLoaded: false,
   searchQuery: '',
   syncStatus: 'Connecting…',
   unsubscribeItems: null,
@@ -61,6 +78,8 @@ const state = {
   activeModalCleanup: null,
   lockMode: 'biometric', // 'biometric' | 'pin'
   lockAutoPrompted: false,
+  pendingAssistantAction: null,
+  justUnlockedViaAuth: false,
 };
 
 /* ==========================================================================
@@ -168,7 +187,9 @@ function lockVault(reason = '') {
   state.cryptoKey = null;
   state.masterPassword = null;
   state.items = [];
+  state.itemsLoaded = false;
   state.searchQuery = '';
+  state.justUnlockedViaAuth = false;
 
   if (state.securityConfig?.hasPin) {
     state.screen = 'lock';
@@ -184,9 +205,11 @@ function lockVault(reason = '') {
   }
 }
 
-function enterUnlockedVault(cryptoKey, masterPassword) {
+function enterUnlockedVault(cryptoKey, masterPassword, { fromFreshAuth = false } = {}) {
   state.cryptoKey = cryptoKey;
   state.masterPassword = masterPassword;
+  state.itemsLoaded = false;
+  state.justUnlockedViaAuth = fromFreshAuth;
   state.syncStatus = 'Syncing…';
   state.screen = 'vault';
 
@@ -196,9 +219,15 @@ function enterUnlockedVault(cryptoKey, masterPassword) {
     cryptoKey,
     (items) => {
       state.items = items;
+      state.itemsLoaded = true;
       state.syncStatus = 'Encrypted & synced';
+      // Sync ONLY non-secret metadata (id, title, username, url, domain) to native Android assistant
+      syncAssistantIndex(items);
       if (state.screen === 'vault') {
         renderVaultListOnly();
+      }
+      if (state.pendingAssistantAction) {
+        processPendingAssistantAction();
       }
     },
     (err) => {
@@ -214,6 +243,96 @@ function enterUnlockedVault(cryptoKey, masterPassword) {
 
   resetInactivityTimer();
   render();
+}
+
+function queueAssistantAction(action) {
+  if (!action?.action) return;
+  state.pendingAssistantAction = action;
+
+  if (state.cryptoKey && state.itemsLoaded) {
+    processPendingAssistantAction();
+  } else if (state.screen === 'lock') {
+    // Re-render lock screen so the action context banner is displayed
+    renderLockScreen();
+  }
+}
+
+async function processPendingAssistantAction() {
+  const act = state.pendingAssistantAction;
+  if (!act || !state.cryptoKey || !state.itemsLoaded) return;
+  state.pendingAssistantAction = null;
+
+  const freshlyAuthenticated = state.justUnlockedViaAuth;
+  state.justUnlockedViaAuth = false;
+
+  if (act.action === 'quick_copy') {
+    const targetItem = state.items.find((x) => x.id === act.itemId);
+    if (!targetItem) {
+      showToast('Saved entry not found in vault.', 'error');
+      return;
+    }
+
+    if (freshlyAuthenticated) {
+      await copyToClipboard(targetItem.password, { sensitive: true });
+      showToast(`Password for "${targetItem.title}" copied (hidden)`, 'success');
+      if (act.returnAfter) {
+        setTimeout(() => minimizeToPreviousApp(), 450);
+      }
+    } else {
+      openPerPasswordGate({
+        action: 'copy',
+        item: targetItem,
+        returnAfterCopy: Boolean(act.returnAfter),
+      });
+    }
+    return;
+  }
+
+  if (act.action === 'quick_save') {
+    let existing = act.itemId ? state.items.find((x) => x.id === act.itemId) : null;
+    if (!existing && act.url) {
+      const targetHost = formatUrlHost(act.url).toLowerCase();
+      existing = state.items.find(
+        (x) =>
+          formatUrlHost(x.url).toLowerCase() === targetHost &&
+          (!act.username || x.username.toLowerCase() === act.username.toLowerCase())
+      );
+    }
+    openEntryModal(existing || null, {
+      title: act.title || existing?.title || '',
+      url: act.url || existing?.url || '',
+      username: act.username || existing?.username || '',
+      password: act.password || existing?.password || '',
+    });
+    return;
+  }
+
+  if (act.action === 'quick_generate_save') {
+    const generatedPassword = generateStrongPassword({
+      length: 20,
+      uppercase: true,
+      lowercase: true,
+      numbers: true,
+      symbols: true,
+    });
+    const payload = {
+      title: (act.title || formatUrlHost(act.url) || 'New Login').trim(),
+      username: (act.username || '').trim(),
+      password: generatedPassword,
+      url: (act.url || '').trim(),
+      notes: '',
+    };
+    try {
+      await saveVaultItem(state.user.uid, state.cryptoKey, payload, null);
+      await copyToClipboard(generatedPassword, { sensitive: true });
+      showToast(`Generated, saved & copied password for "${payload.title}"`, 'success', 3200);
+      if (act.returnAfter) {
+        setTimeout(() => minimizeToPreviousApp(), 550);
+      }
+    } catch (err) {
+      showToast(err?.message || 'Failed to save generated password.', 'error');
+    }
+  }
 }
 
 /* ==========================================================================
@@ -684,6 +803,15 @@ function renderLockScreen(errorMessage = '') {
     state.lockMode = 'pin';
   }
 
+  const pending = state.pendingAssistantAction;
+  const pendingBannerText = pending
+    ? pending.action === 'quick_copy'
+      ? `Unlock to copy password for ${pending.title || 'your account'} (hidden)`
+      : pending.action === 'quick_generate_save'
+        ? `Unlock to generate & save a strong password for ${pending.title || 'this login'}`
+        : `Unlock to save password for ${pending.title || 'this login'}`
+    : '';
+
   appRoot.innerHTML = `
     <main class="screen screen-centered">
       <div class="brand-hero">
@@ -693,6 +821,8 @@ function renderLockScreen(errorMessage = '') {
       </div>
 
       <section class="card card-stack">
+        ${pendingBannerText ? `<div class="info-banner">${escapeHtml(pendingBannerText)}</div>` : ''}
+
         <div id="lock-error" class="error-banner" style="${errorMessage ? '' : 'display:none;'}">
           ${escapeHtml(errorMessage)}
         </div>
@@ -753,7 +883,7 @@ function renderLockScreen(errorMessage = '') {
         masterPw,
         state.vaultMeta
       );
-      enterUnlockedVault(cryptoKey, masterPw);
+      enterUnlockedVault(cryptoKey, masterPw, { fromFreshAuth: true });
     } catch (err) {
       statusEl.style.display = 'none';
       showLockError(err?.message || 'Unable to decrypt vault.');
@@ -1106,7 +1236,7 @@ function hideRevealedPassword(itemId, rerender = true) {
    7. Per-Password Verification Gate Modal (Biometric or App PIN)
    ========================================================================== */
 
-function openPerPasswordGate({ action, item }) {
+function openPerPasswordGate({ action, item, returnAfterCopy = false }) {
   closeModal();
 
   const cfg = state.securityConfig || { pinLength: 4, biometricEnabled: false, biometricLabel: 'Fingerprint' };
@@ -1132,8 +1262,11 @@ function openPerPasswordGate({ action, item }) {
   async function onVerified() {
     closeModal();
     if (action === 'copy') {
-      await copyToClipboard(item.password);
-      showToast(`Password for "${item.title}" copied`, 'success');
+      await copyToClipboard(item.password, { sensitive: true });
+      showToast(`Password for "${item.title}" copied (hidden)`, 'success');
+      if (returnAfterCopy) {
+        setTimeout(() => minimizeToPreviousApp(), 450);
+      }
     } else {
       revealPasswordTemporarily(item.id);
       showToast(`Password revealed for ${PASSWORD_REVEAL_SECONDS}s`);
@@ -1260,33 +1393,45 @@ function openPerPasswordGate({ action, item }) {
    8. Add / Edit Entry Modal + Embedded Password Generator
    ========================================================================== */
 
-function openEntryModal(existingItem = null) {
+function openEntryModal(existingItem = null, prefill = null) {
   closeModal();
   const isEdit = Boolean(existingItem);
   let showGenerator = false;
+
+  const initialTitle = prefill?.title ?? existingItem?.title ?? '';
+  const initialUsername = prefill?.username ?? existingItem?.username ?? '';
+  const initialPassword = prefill?.password ?? existingItem?.password ?? '';
+  const initialUrl = prefill?.url ?? existingItem?.url ?? '';
 
   const backdrop = document.createElement('div');
   backdrop.className = 'modal-backdrop';
   backdrop.innerHTML = `
     <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="entry-modal-title">
       <div class="modal-header">
-        <h2 id="entry-modal-title" class="modal-title">${isEdit ? 'Edit Entry' : 'New Password Entry'}</h2>
+        <h2 id="entry-modal-title" class="modal-title">${
+          isEdit ? 'Update Entry' : prefill ? 'Save Detected Login' : 'New Password Entry'
+        }</h2>
         <button type="button" class="btn-icon sm" data-modal-close aria-label="Close">
           ${icons.close(18)}
         </button>
       </div>
 
       <form id="entry-form" class="card-stack" autocomplete="off">
+        ${
+          prefill
+            ? `<div class="info-banner">Pre-filled from Notification Assistant. Enter, paste, or generate the password to encrypt & save.</div>`
+            : ''
+        }
         <div id="entry-error" class="error-banner" style="display:none;"></div>
 
         <div class="field">
           <label for="entry-title">Title *</label>
-          <input id="entry-title" class="input" type="text" required placeholder="e.g., GitHub, Gmail, Bank" value="${escapeHtml(existingItem?.title || '')}" />
+          <input id="entry-title" class="input" type="text" required placeholder="e.g., GitHub, Gmail, Bank" value="${escapeHtml(initialTitle)}" />
         </div>
 
         <div class="field">
           <label for="entry-username">Username / Email</label>
-          <input id="entry-username" class="input" type="text" placeholder="name@example.com" value="${escapeHtml(existingItem?.username || '')}" />
+          <input id="entry-username" class="input" type="text" placeholder="name@example.com" value="${escapeHtml(initialUsername)}" />
         </div>
 
         <div class="field">
@@ -1297,7 +1442,7 @@ function openEntryModal(existingItem = null) {
             </button>
           </div>
           <div class="input-wrap">
-            <input id="entry-password" class="input mono" type="password" required placeholder="Enter or generate a strong password" value="${escapeHtml(existingItem?.password || '')}" />
+            <input id="entry-password" class="input mono" type="password" required placeholder="Enter or generate a strong password" value="${escapeHtml(initialPassword)}" />
             <button type="button" class="input-action" data-toggle-vis="entry-password" aria-label="Toggle visibility">
               ${icons.eye(17)}
             </button>
@@ -1308,7 +1453,7 @@ function openEntryModal(existingItem = null) {
 
         <div class="field">
           <label for="entry-url">Website URL</label>
-          <input id="entry-url" class="input" type="text" placeholder="https://example.com" value="${escapeHtml(existingItem?.url || '')}" />
+          <input id="entry-url" class="input" type="text" placeholder="https://example.com" value="${escapeHtml(initialUrl)}" />
         </div>
 
         <div class="field">
@@ -1467,11 +1612,19 @@ function openStandaloneGeneratorModal() {
    9. Settings Screen (Change PIN, Toggle Biometrics, Lock, Sign Out)
    ========================================================================== */
 
-function renderSettingsScreen() {
+async function renderSettingsScreen() {
   const cfg = state.securityConfig || {};
   const bioAvail = Boolean(cfg.biometricAvailable);
   const bioEnabled = Boolean(cfg.biometricEnabled);
   const bioLabel = cfg.biometricLabel || 'Fingerprint';
+
+  state.assistantStatus = await getAssistantStatus();
+  const ast = state.assistantStatus || {
+    supported: false,
+    accessibilityEnabled: false,
+    notificationsEnabled: false,
+    androidSdkInt: 0,
+  };
 
   appRoot.innerHTML = `
     <main class="screen">
@@ -1502,6 +1655,57 @@ function renderSettingsScreen() {
             <div class="settings-row-title">Vault Cryptography</div>
             <div class="settings-row-desc">AES-256-GCM (12-byte IV) • PBKDF2-SHA256 (600,000 iter)</div>
           </div>
+        </div>
+
+        <div class="settings-label">Notification Panel Assistant</div>
+        <div class="card card-stack" style="padding:14px 16px;">
+          <div class="row-between">
+            <div class="settings-row-info">
+              <div class="settings-row-title">Side-by-Side Password Prompts</div>
+              <div class="settings-row-desc">
+                Shows quiet copy & save prompts in your notification panel while keeping Google Password Manager active.
+              </div>
+            </div>
+          </div>
+
+          ${
+            ast.supported
+              ? `
+            <div class="row-gap" style="flex-wrap:wrap;">
+              <span class="pill ${ast.notificationsEnabled ? 'success' : 'warning'}">
+                Notifications: ${ast.notificationsEnabled ? 'Enabled' : 'Off'}
+              </span>
+              <span class="pill ${ast.accessibilityEnabled ? 'success' : 'warning'}">
+                Assistant Service: ${ast.accessibilityEnabled ? 'Active' : 'Off'}
+              </span>
+            </div>
+
+            <div class="card-stack" style="gap:8px;">
+              <button id="btn-assistant-notif" type="button" class="btn btn-secondary btn-sm btn-full">
+                ${ast.notificationsEnabled ? 'Notification Settings' : '1. Allow Notifications'}
+              </button>
+              ${
+                !ast.accessibilityEnabled && ast.androidSdkInt >= 33
+                  ? `<button id="btn-assistant-restricted" type="button" class="btn btn-secondary btn-sm btn-full">
+                      2. Open App Info (⋮ → Allow Restricted Settings)
+                    </button>`
+                  : ''
+              }
+              <button id="btn-assistant-access" type="button" class="btn ${
+                ast.accessibilityEnabled ? 'btn-secondary' : 'btn-primary'
+              } btn-sm btn-full">
+                ${
+                  ast.accessibilityEnabled
+                    ? 'Manage Notification Assistant (Accessibility)'
+                    : ast.androidSdkInt >= 33
+                      ? '3. Enable Encrypto Notification Assistant'
+                      : '2. Enable Encrypto Notification Assistant'
+                }
+              </button>
+            </div>
+          `
+              : `<div class="text-muted" style="font-size:12.5px;">Available in the Android APK build.</div>`
+          }
         </div>
 
         <div class="settings-label">App Lock & Per-Password Gate</div>
@@ -1562,6 +1766,28 @@ function renderSettingsScreen() {
   document.getElementById('btn-settings-back').addEventListener('click', () => {
     state.screen = 'vault';
     render();
+  });
+
+  document.getElementById('btn-assistant-notif')?.addEventListener('click', async () => {
+    if (ast.notificationsEnabled) {
+      await withNativeOverlay(() => openNotificationSettings());
+      return;
+    }
+    const granted = await withNativeOverlay(() => requestAssistantNotificationPermission());
+    if (!granted) {
+      await withNativeOverlay(() => openNotificationSettings());
+    }
+    renderSettingsScreen();
+  });
+
+  document.getElementById('btn-assistant-restricted')?.addEventListener('click', async () => {
+    showToast('Tap ⋮ (top right) → Allow restricted settings', 'default', 4000);
+    await withNativeOverlay(() => openAppDetailsSettings());
+  });
+
+  document.getElementById('btn-assistant-access')?.addEventListener('click', async () => {
+    showToast('Enable "Encrypto Notification Assistant" under Downloaded apps', 'default', 4000);
+    await withNativeOverlay(() => openAccessibilitySettings());
   });
 
   document.getElementById('btn-toggle-biometric')?.addEventListener('click', async () => {
@@ -1723,6 +1949,7 @@ async function handleSignOut() {
   state.securityConfig = null;
 
   try {
+    await clearAssistantIndex();
     if (uid) {
       await clearLocalSecurityData(uid);
     }
@@ -1786,10 +2013,29 @@ async function bootstrap() {
       // Non-fatal if plugin unavailable
     }
 
+    // Listen for live notification panel actions while Encrypto is open/backgrounded
+    listenAssistantActions((action) => {
+      queueAssistantAction(action);
+    });
+
+    // Check if Encrypto was cold-started from a notification action
+    const initialAction = await consumePendingAssistantAction();
+    if (initialAction) {
+      queueAssistantAction(initialAction);
+    }
+
     // Lock vault whenever the app moves to the background so resume requires Fingerprint / PIN
-    CapApp.addListener('appStateChange', ({ isActive }) => {
+    CapApp.addListener('appStateChange', async ({ isActive }) => {
       if (!isActive && state.cryptoKey && !isNativeOverlayActive()) {
         lockVault();
+      } else if (isActive) {
+        const pending = await consumePendingAssistantAction();
+        if (pending) {
+          queueAssistantAction(pending);
+        }
+        if (state.screen === 'settings') {
+          renderSettingsScreen();
+        }
       }
     });
 

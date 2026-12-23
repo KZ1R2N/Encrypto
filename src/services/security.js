@@ -17,6 +17,7 @@ import {
   wrapMasterPasswordWithPin,
   unwrapMasterPasswordWithPin,
 } from './crypto.js';
+import { copySensitiveAndroid } from './assistant.js';
 
 function pinHashKey(uid) {
   return `encrypto_pin_hash_${uid}`;
@@ -337,9 +338,14 @@ export async function clearLocalSecurityData(uid) {
 }
 
 /**
- * Copy text to clipboard using native Android Clipboard plugin or browser Clipboard API.
+ * Copy text to clipboard using Android sensitive clipboard (EXTRA_IS_SENSITIVE) for passwords,
+ * Capacitor Clipboard on native, or browser Clipboard API on web.
  */
-export async function copyToClipboard(text) {
+export async function copyToClipboard(text, { sensitive = false } = {}) {
+  if (sensitive && Capacitor.isNativePlatform()) {
+    const ok = await copySensitiveAndroid(text);
+    if (ok) return;
+  }
   if (Capacitor.isNativePlatform()) {
     await Clipboard.write({ string: String(text) });
     return;
