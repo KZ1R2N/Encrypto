@@ -1,0 +1,20 @@
+node_modules/
+dist/
+.env
+.env.local
+.DS_Store
+*.log
+
+# Android build outputs & local config
+android/.gradle/
+android/local.properties
+android/app/build/
+android/build/
+android/capacitor-cordova-android-plugins/build/
+android/.idea/
+android/*.iml
+android/app/*.iml
+*.apk
+*.aab
+*.keystore
+*.jks
