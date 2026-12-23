@@ -4,9 +4,6 @@ import { App as CapApp } from '@capacitor/app';
 import { StatusBar, Style } from '@capacitor/status-bar';
 
 import {
-  isNativePlatform,
-  getGoogleWebClientId,
-  saveGoogleWebClientId,
   resolvePendingRedirectSignIn,
   subscribeAuthState,
   signInWithGoogle,
@@ -62,7 +59,6 @@ const state = {
   nativeOverlayGraceUntil: 0,
   activePinPad: null,
   activeModalCleanup: null,
-  loginShowClientIdDrawer: false,
   lockMode: 'biometric', // 'biometric' | 'pin'
   lockAutoPrompted: false,
 };
@@ -276,10 +272,7 @@ function renderLoadingScreen() {
    2. Google Sign-In Screen
    ========================================================================== */
 
-async function renderLoginScreen() {
-  const native = isNativePlatform();
-  const savedClientId = native ? await getGoogleWebClientId() : '';
-
+function renderLoginScreen() {
   appRoot.innerHTML = `
     <main class="screen screen-centered">
       <div class="brand-hero">
@@ -306,59 +299,12 @@ async function renderLoginScreen() {
         <p class="text-muted text-center" style="margin:0; font-size:12.5px;">
           Google Sign-In syncs your encrypted vault only. Your Master Password never leaves this device.
         </p>
-
-        ${
-          native
-            ? `
-          <details class="config-drawer" id="client-id-drawer" ${
-            state.loginShowClientIdDrawer || !savedClientId ? 'open' : ''
-          }>
-            <summary>
-              <span>Android Google OAuth Client ID</span>
-              <span class="pill ${savedClientId ? 'success' : 'warning'}" style="padding:2px 8px; font-size:11px;">
-                ${savedClientId ? 'Configured' : 'Setup Needed'}
-              </span>
-            </summary>
-            <div class="card-stack">
-              <p class="text-muted" style="margin:0; font-size:12px;">
-                Paste your Firebase Web Client ID (<span class="mono">...apps.googleusercontent.com</span>) from
-                Firebase Console → Authentication → Sign-in method → Google → Web SDK configuration.
-              </p>
-              <div class="field">
-                <input
-                  id="input-google-client-id"
-                  class="input mono"
-                  type="text"
-                  placeholder="357263393545-xxxx.apps.googleusercontent.com"
-                  value="${escapeHtml(savedClientId)}"
-                />
-              </div>
-              <button id="btn-save-client-id" type="button" class="btn btn-secondary btn-sm btn-full">
-                Save Client ID
-              </button>
-            </div>
-          </details>
-        `
-            : ''
-        }
       </section>
     </main>
   `;
 
   const errorEl = document.getElementById('login-error');
   const signInBtn = document.getElementById('btn-google-signin');
-
-  if (native) {
-    const saveBtn = document.getElementById('btn-save-client-id');
-    const clientInput = document.getElementById('input-google-client-id');
-    saveBtn?.addEventListener('click', async () => {
-      const val = clientInput.value.trim();
-      await saveGoogleWebClientId(val);
-      showToast(val ? 'Google Web Client ID saved' : 'Client ID cleared', 'success');
-      state.loginShowClientIdDrawer = false;
-      renderLoginScreen();
-    });
-  }
 
   signInBtn.addEventListener('click', async () => {
     errorEl.style.display = 'none';
@@ -368,11 +314,6 @@ async function renderLoginScreen() {
     try {
       await withNativeOverlay(() => signInWithGoogle());
     } catch (err) {
-      if (err?.code === 'MISSING_WEB_CLIENT_ID') {
-        state.loginShowClientIdDrawer = true;
-        const drawer = document.getElementById('client-id-drawer');
-        if (drawer) drawer.open = true;
-      }
       errorEl.textContent = err?.message || 'Google Sign-In failed. Please try again.';
       errorEl.style.display = 'block';
       signInBtn.disabled = false;

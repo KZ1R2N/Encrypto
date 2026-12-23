@@ -17,4 +17,5 @@ android/app/*.iml
 *.apk
 *.aab
 *.keystore
+!android/app/debug.keystore
 *.jks

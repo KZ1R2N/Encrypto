@@ -8,7 +8,6 @@
  */
 
 import { Capacitor } from '@capacitor/core';
-import { Preferences } from '@capacitor/preferences';
 import { SocialLogin } from '@capgo/capacitor-social-login';
 import {
   GoogleAuthProvider,
@@ -21,8 +20,8 @@ import {
 } from 'firebase/auth';
 import { auth } from './firebase.js';
 
-const WEB_CLIENT_ID_STORAGE_KEY = 'encrypto_google_web_client_id';
-const ENV_GOOGLE_WEB_CLIENT_ID = (import.meta.env?.VITE_GOOGLE_WEB_CLIENT_ID || '').trim();
+export const DEFAULT_GOOGLE_WEB_CLIENT_ID =
+  '357263393545-ce71j9pt6e6csagbfn1ur4oedves99nk.apps.googleusercontent.com';
 
 let socialLoginInitializedFor = null;
 
@@ -30,27 +29,9 @@ export function isNativePlatform() {
   return Capacitor.isNativePlatform();
 }
 
-export async function getGoogleWebClientId() {
-  if (ENV_GOOGLE_WEB_CLIENT_ID) {
-    return ENV_GOOGLE_WEB_CLIENT_ID;
-  }
-  try {
-    const { value } = await Preferences.get({ key: WEB_CLIENT_ID_STORAGE_KEY });
-    return (value || '').trim();
-  } catch {
-    return '';
-  }
-}
-
-export async function saveGoogleWebClientId(clientId) {
-  const cleaned = String(clientId || '').trim();
-  if (cleaned) {
-    await Preferences.set({ key: WEB_CLIENT_ID_STORAGE_KEY, value: cleaned });
-  } else {
-    await Preferences.remove({ key: WEB_CLIENT_ID_STORAGE_KEY });
-  }
-  socialLoginInitializedFor = null;
-  return cleaned;
+export function getGoogleWebClientId() {
+  const envClientId = (import.meta.env?.VITE_GOOGLE_WEB_CLIENT_ID || '').trim();
+  return envClientId || DEFAULT_GOOGLE_WEB_CLIENT_ID;
 }
 
 async function ensureSocialLoginInitialized(webClientId) {
@@ -93,15 +74,7 @@ export function subscribeAuthState(callback) {
  */
 export async function signInWithGoogle() {
   if (isNativePlatform()) {
-    const webClientId = await getGoogleWebClientId();
-    if (!webClientId) {
-      const err = new Error(
-        'Google OAuth Web Client ID is required for native Android Google Sign-In. Paste it from Firebase Console -> Authentication -> Sign-in method -> Google -> Web SDK configuration.'
-      );
-      err.code = 'MISSING_WEB_CLIENT_ID';
-      throw err;
-    }
-
+    const webClientId = getGoogleWebClientId();
     await ensureSocialLoginInitialized(webClientId);
 
     const response = await SocialLogin.login({
@@ -116,7 +89,7 @@ export async function signInWithGoogle() {
 
     if (!idToken) {
       throw new Error(
-        'Google Sign-In did not return an ID token. Verify your OAuth Web Client ID and SHA-1 fingerprint in Firebase Console.'
+        'Google Sign-In did not return an ID token. Verify com.kz1r2n.encrypto and the debug SHA-1 fingerprint are registered in Firebase Console.'
       );
     }
 

@@ -23,11 +23,9 @@ Zero-knowledge Android Password Manager built with **Vite + vanilla HTML/CSS/Jav
 
 1. In **Firebase Console** (`encrypto-acbf3`):
    - Enable **Authentication → Sign-in method → Google**.
-   - Register your Android app (`com.kz1r2n.encrypto`) and add your debug/release SHA-1 certificate fingerprint under **Project Settings → Your apps → Android**.
-   - Copy the **Web client ID** (`...apps.googleusercontent.com`) from **Authentication → Sign-in method → Google → Web SDK configuration**.
-   - Either:
-     - Add it as a GitHub Repository Variable named `VITE_GOOGLE_WEB_CLIENT_ID` (baked automatically into APK builds), **or**
-     - Paste it once directly inside the Encrypto Android Sign-In screen under **Android Google OAuth Client ID**.
+   - Register your Android app (`com.kz1r2n.encrypto`) under **Project Settings → Your apps → Android** and add the fixed debug keystore SHA-1 fingerprint:
+     - **SHA-1:** `21:FD:DB:2A:5B:F9:7D:59:B8:9F:EB:43:A1:87:80:C3:4E:88:1F:35`
+   - The Google OAuth Web Client ID (`357263393545-ce71j9pt6e6csagbfn1ur4oedves99nk.apps.googleusercontent.com`) is pre-configured in `src/services/auth.js` (and can optionally be overridden via `VITE_GOOGLE_WEB_CLIENT_ID`).
 2. Deploy the Firestore security rules from [`firestore.rules`](./firestore.rules) in Firebase Console → Firestore Database → Rules.
 
 ## Local Development
