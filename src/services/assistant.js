@@ -169,3 +169,35 @@ export async function minimizeToPreviousApp() {
     // Non-fatal
   }
 }
+
+const ICON_THEME_STORAGE_KEY = 'encrypto_icon_theme';
+
+export async function getAppIconTheme() {
+  if (isAndroidNative()) {
+    try {
+      const res = await EncryptoAssistant.getIconTheme();
+      return res?.theme === 'light' ? 'light' : 'dark';
+    } catch {
+      return 'dark';
+    }
+  }
+  try {
+    return localStorage.getItem(ICON_THEME_STORAGE_KEY) === 'light' ? 'light' : 'dark';
+  } catch {
+    return 'dark';
+  }
+}
+
+export async function setAppIconTheme(theme) {
+  const normalized = theme === 'light' ? 'light' : 'dark';
+  try {
+    localStorage.setItem(ICON_THEME_STORAGE_KEY, normalized);
+  } catch {
+    // Ignore storage errors
+  }
+  if (isAndroidNative()) {
+    const res = await EncryptoAssistant.setIconTheme({ theme: normalized });
+    return res?.theme === 'light' ? 'light' : 'dark';
+  }
+  return normalized;
+}

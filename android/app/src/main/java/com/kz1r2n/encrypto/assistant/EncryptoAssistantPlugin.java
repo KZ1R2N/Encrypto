@@ -192,6 +192,52 @@ public class EncryptoAssistantPlugin extends Plugin {
         call.resolve();
     }
 
+    @PluginMethod
+    public void getIconTheme(PluginCall call) {
+        Context ctx = getContext();
+        String pkg = ctx.getPackageName();
+        android.content.pm.PackageManager pm = ctx.getPackageManager();
+        ComponentName lightAlias = new ComponentName(pkg, pkg + ".LauncherLight");
+        int lightState = pm.getComponentEnabledSetting(lightAlias);
+        boolean isLight = lightState == android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED;
+
+        JSObject ret = new JSObject();
+        ret.put("theme", isLight ? "light" : "dark");
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void setIconTheme(PluginCall call) {
+        String theme = call.getString("theme", "dark");
+        boolean useLight = "light".equalsIgnoreCase(theme);
+
+        Context ctx = getContext();
+        String pkg = ctx.getPackageName();
+        android.content.pm.PackageManager pm = ctx.getPackageManager();
+
+        ComponentName darkAlias = new ComponentName(pkg, pkg + ".LauncherDark");
+        ComponentName lightAlias = new ComponentName(pkg, pkg + ".LauncherLight");
+
+        ComponentName toEnable = useLight ? lightAlias : darkAlias;
+        ComponentName toDisable = useLight ? darkAlias : lightAlias;
+
+        // Enable target alias first so Android launcher never loses the app entry
+        pm.setComponentEnabledSetting(
+            toEnable,
+            android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+            android.content.pm.PackageManager.DONT_KILL_APP
+        );
+        pm.setComponentEnabledSetting(
+            toDisable,
+            android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+            android.content.pm.PackageManager.DONT_KILL_APP
+        );
+
+        JSObject ret = new JSObject();
+        ret.put("theme", useLight ? "light" : "dark");
+        call.resolve(ret);
+    }
+
     private boolean isAccessibilityServiceEnabled(Context context) {
         try {
             int enabled = Settings.Secure.getInt(context.getContentResolver(), Settings.Secure.ACCESSIBILITY_ENABLED, 0);

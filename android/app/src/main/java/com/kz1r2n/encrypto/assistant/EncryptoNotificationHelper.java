@@ -14,12 +14,12 @@ import com.kz1r2n.encrypto.MainActivity;
 import com.kz1r2n.encrypto.R;
 
 /**
- * Displays quiet, password-safe notification panel prompts for copying or saving passwords
- * alongside Google Password Manager. Passwords are NEVER shown in notifications.
+ * Displays prominent, password-safe notification panel prompts for copying, saving, or updating
+ * passwords alongside Google Password Manager. Passwords are NEVER shown in notifications.
  */
 public final class EncryptoNotificationHelper {
 
-    public static final String CHANNEL_ID = "encrypto_assistant";
+    public static final String CHANNEL_ID = "encrypto_assistant_v2";
     public static final int NOTIFICATION_ID = 4201;
 
     public static final String EXTRA_ACTION = "encrypto_action";
@@ -46,10 +46,10 @@ public final class EncryptoNotificationHelper {
             NotificationChannel channel = new NotificationChannel(
                 CHANNEL_ID,
                 "Encrypto Password Assistant",
-                NotificationManager.IMPORTANCE_DEFAULT
+                NotificationManager.IMPORTANCE_HIGH
             );
             channel.setDescription(
-                "Quietly offers to copy or save passwords from the notification panel while keeping Google Password Manager active."
+                "Shows Save, Update, and Copy Password prompts in your notification panel alongside Google Password Manager."
             );
             channel.setSound(null, null);
             channel.enableVibration(false);
@@ -103,12 +103,11 @@ public final class EncryptoNotificationHelper {
 
         NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_encrypto)
-            .setColor(0xFF6366F1)
+            .setColor(0xFFD71921)
             .setContentTitle("Encrypto • " + (entry.title.isEmpty() ? siteTitle : entry.title))
             .setContentText(subtitle)
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
-            .setSilent(true)
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
@@ -148,12 +147,94 @@ public final class EncryptoNotificationHelper {
         }
     }
 
+    public static void showUpdatePasswordNotification(
+        Context context,
+        EncryptoIndexStore.IndexEntry existingEntry,
+        String siteTitle,
+        String siteUrl,
+        String detectedUsername,
+        String visiblePassword,
+        String contextKey
+    ) {
+        if (!canPostNotifications(context)) return;
+        ensureChannel(context);
+
+        String resolvedTitle = !existingEntry.title.isEmpty() ? existingEntry.title : siteTitle;
+        String resolvedUrl = !existingEntry.url.isEmpty() ? existingEntry.url : siteUrl;
+        String resolvedUser = detectedUsername != null && !detectedUsername.isEmpty()
+            ? detectedUsername
+            : existingEntry.username;
+
+        Intent updateIntent = new Intent(context, MainActivity.class);
+        updateIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        updateIntent.putExtra(EXTRA_ACTION, ACTION_QUICK_SAVE);
+        updateIntent.putExtra(EXTRA_ITEM_ID, existingEntry.id);
+        updateIntent.putExtra(EXTRA_TITLE, resolvedTitle);
+        updateIntent.putExtra(EXTRA_URL, resolvedUrl);
+        updateIntent.putExtra(EXTRA_USERNAME, resolvedUser != null ? resolvedUser : "");
+        if (visiblePassword != null && !visiblePassword.isEmpty()) {
+            updateIntent.putExtra(EXTRA_PASSWORD, visiblePassword);
+        }
+        updateIntent.putExtra(EXTRA_RETURN_AFTER, false);
+
+        PendingIntent updatePendingIntent = PendingIntent.getActivity(
+            context,
+            205,
+            updateIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+
+        Intent generateIntent = new Intent(context, MainActivity.class);
+        generateIntent.setFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP
+        );
+        generateIntent.putExtra(EXTRA_ACTION, ACTION_QUICK_GENERATE_SAVE);
+        generateIntent.putExtra(EXTRA_ITEM_ID, existingEntry.id);
+        generateIntent.putExtra(EXTRA_TITLE, resolvedTitle);
+        generateIntent.putExtra(EXTRA_URL, resolvedUrl);
+        generateIntent.putExtra(EXTRA_USERNAME, resolvedUser != null ? resolvedUser : "");
+        generateIntent.putExtra(EXTRA_RETURN_AFTER, true);
+
+        PendingIntent generatePendingIntent = PendingIntent.getActivity(
+            context,
+            206,
+            generateIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+
+        String subtitle = resolvedUser != null && !resolvedUser.isEmpty()
+            ? "Save updated password for " + resolvedTitle + " (" + resolvedUser + ")"
+            : "Save updated password for " + resolvedTitle;
+
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_encrypto)
+            .setColor(0xFFD71921)
+            .setContentTitle("Update password in Encrypto?")
+            .setContentText(subtitle)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setContentIntent(updatePendingIntent)
+            .addAction(0, "Update Password", updatePendingIntent)
+            .addAction(0, "Generate New", generatePendingIntent)
+            .addAction(0, "Dismiss", buildDismissPendingIntent(context, contextKey));
+
+        try {
+            NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, builder.build());
+        } catch (SecurityException ignored) {
+            // Permission revoked concurrently
+        }
+    }
+
     public static void showSaveNotification(
         Context context,
         String siteTitle,
         String siteUrl,
         String detectedUsername,
         String visiblePassword,
+        boolean isPasswordChange,
         String contextKey
     ) {
         if (!canPostNotifications(context)) return;
@@ -194,18 +275,18 @@ public final class EncryptoNotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
 
+        String heading = isPasswordChange ? "Save changed password to Encrypto?" : "Save password to Encrypto?";
         String subtitle = detectedUsername != null && !detectedUsername.isEmpty()
             ? siteTitle + " (" + detectedUsername + ")"
-            : "Detected login on " + siteTitle;
+            : "Detected password entry on " + siteTitle;
 
         NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_encrypto)
-            .setColor(0xFF10B981)
-            .setContentTitle("Save password to Encrypto?")
+            .setColor(0xFFD71921)
+            .setContentTitle(heading)
             .setContentText(subtitle)
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
-            .setSilent(true)
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)

@@ -44,6 +44,8 @@ import {
   consumePendingAssistantAction,
   listenAssistantActions,
   minimizeToPreviousApp,
+  getAppIconTheme,
+  setAppIconTheme,
 } from './services/assistant.js';
 import { icons } from './ui/icons.js';
 import { mountPinPad } from './ui/pinPad.js';
@@ -63,6 +65,7 @@ const state = {
   vaultMeta: null,
   securityConfig: null,
   assistantStatus: null,
+  iconTheme: 'dark',
   cryptoKey: null,
   masterPassword: null, // Held strictly in RAM while unlocked; wiped immediately on lock/sign-out
   items: [],
@@ -323,7 +326,7 @@ async function processPendingAssistantAction() {
       notes: '',
     };
     try {
-      await saveVaultItem(state.user.uid, state.cryptoKey, payload, null);
+      await saveVaultItem(state.user.uid, state.cryptoKey, payload, act.itemId || null);
       await copyToClipboard(generatedPassword, { sensitive: true });
       showToast(`Generated, saved & copied password for "${payload.title}"`, 'success', 3200);
       if (act.returnAfter) {
@@ -333,6 +336,10 @@ async function processPendingAssistantAction() {
       showToast(err?.message || 'Failed to save generated password.', 'error');
     }
   }
+}
+
+function getBrandIconSrc() {
+  return state.iconTheme === 'light' ? './icon-light.png' : './icon-dark.png';
 }
 
 /* ==========================================================================
@@ -376,7 +383,7 @@ function renderLoadingScreen() {
   appRoot.innerHTML = `
     <main class="screen screen-centered">
       <div class="brand-hero">
-        <div class="brand-logo"><img src="./icon.png" alt="Encrypto" /></div>
+        <div class="brand-logo"><img src="${getBrandIconSrc()}" alt="Encrypto" /></div>
         <h1 class="brand-title">Encrypto</h1>
         <div class="row-gap" style="margin-top:8px;">
           <div class="spinner"></div>
@@ -395,7 +402,7 @@ function renderLoginScreen() {
   appRoot.innerHTML = `
     <main class="screen screen-centered">
       <div class="brand-hero">
-        <div class="brand-logo"><img src="./icon.png" alt="Encrypto" /></div>
+        <div class="brand-logo"><img src="${getBrandIconSrc()}" alt="Encrypto" /></div>
         <h1 class="brand-title">Encrypto</h1>
         <p class="brand-subtitle">
           Zero-knowledge password vault with client-side AES-256-GCM encryption and biometric protection.
@@ -815,7 +822,7 @@ function renderLockScreen(errorMessage = '') {
   appRoot.innerHTML = `
     <main class="screen screen-centered">
       <div class="brand-hero">
-        <div class="brand-logo sm"><img src="./icon.png" alt="Encrypto" /></div>
+        <div class="brand-logo sm"><img src="${getBrandIconSrc()}" alt="Encrypto" /></div>
         <h1 class="brand-title" style="font-size:24px;">Encrypto Locked</h1>
         <p class="brand-subtitle">${escapeHtml(state.user?.email || '')}</p>
       </div>
@@ -965,7 +972,7 @@ function renderVaultScreen() {
     <main class="screen">
       <header class="topbar">
         <div class="topbar-title-group">
-          <div class="topbar-badge"><img src="./icon.png" alt="Encrypto" /></div>
+          <div class="topbar-badge"><img src="${getBrandIconSrc()}" alt="Encrypto" /></div>
           <div style="min-width:0;">
             <h1>Encrypto</h1>
             <div class="topbar-sub">
@@ -1618,7 +1625,12 @@ async function renderSettingsScreen() {
   const bioEnabled = Boolean(cfg.biometricEnabled);
   const bioLabel = cfg.biometricLabel || 'Fingerprint';
 
-  state.assistantStatus = await getAssistantStatus();
+  const [assistantStatus, iconTheme] = await Promise.all([
+    getAssistantStatus(),
+    getAppIconTheme(),
+  ]);
+  state.assistantStatus = assistantStatus;
+  state.iconTheme = iconTheme;
   const ast = state.assistantStatus || {
     supported: false,
     accessibilityEnabled: false,
@@ -1654,6 +1666,36 @@ async function renderSettingsScreen() {
           <div class="settings-row-info">
             <div class="settings-row-title">Vault Cryptography</div>
             <div class="settings-row-desc">AES-256-GCM (12-byte IV) • PBKDF2-SHA256 (600,000 iter)</div>
+          </div>
+        </div>
+
+        <div class="settings-label">App Icon Theme</div>
+        <div class="card card-stack" style="padding:14px 16px;">
+          <div class="settings-row-info">
+            <div class="settings-row-title">Launcher Icon Style</div>
+            <div class="settings-row-desc">Choose Nothing-inspired Dark (default) or Light home screen icon.</div>
+          </div>
+          <div class="icon-theme-grid">
+            <button
+              type="button"
+              class="icon-theme-card ${state.iconTheme === 'dark' ? 'active' : ''}"
+              data-icon-theme="dark"
+            >
+              <div class="icon-theme-preview">
+                <img src="./icon-dark.png" alt="Dark Icon" />
+              </div>
+              <span class="icon-theme-name">Dark${state.iconTheme === 'dark' ? ' ✓' : ''}</span>
+            </button>
+            <button
+              type="button"
+              class="icon-theme-card ${state.iconTheme === 'light' ? 'active' : ''}"
+              data-icon-theme="light"
+            >
+              <div class="icon-theme-preview">
+                <img src="./icon-light.png" alt="Light Icon" />
+              </div>
+              <span class="icon-theme-name">Light${state.iconTheme === 'light' ? ' ✓' : ''}</span>
+            </button>
           </div>
         </div>
 
@@ -1766,6 +1808,23 @@ async function renderSettingsScreen() {
   document.getElementById('btn-settings-back').addEventListener('click', () => {
     state.screen = 'vault';
     render();
+  });
+
+  appRoot.querySelectorAll('[data-icon-theme]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const nextTheme = btn.getAttribute('data-icon-theme');
+      if (nextTheme === state.iconTheme) return;
+      try {
+        state.iconTheme = await setAppIconTheme(nextTheme);
+        showToast(
+          `App icon switched to ${state.iconTheme === 'light' ? 'Light' : 'Dark'} theme`,
+          'success'
+        );
+        renderSettingsScreen();
+      } catch (err) {
+        showToast(err?.message || 'Unable to switch app icon', 'error');
+      }
+    });
   });
 
   document.getElementById('btn-assistant-notif')?.addEventListener('click', async () => {
@@ -2002,6 +2061,7 @@ async function handleAuthenticatedUser(user) {
    ========================================================================== */
 
 async function bootstrap() {
+  state.iconTheme = await getAppIconTheme();
   render();
 
   // Configure dark status bar on native Android
