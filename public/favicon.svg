@@ -1,17 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
-  <rect width="64" height="64" rx="16" fill="#0b0b0d"/>
-  <g fill="#f4f4f6">
-    <!-- Top bar -->
-    <circle cx="18" cy="14" r="2.2"/><circle cx="24" cy="14" r="2.2"/><circle cx="30" cy="14" r="2.2"/><circle cx="36" cy="14" r="2.2"/><circle cx="42" cy="14" r="2.2"/><circle cx="46" cy="14" r="2.2"/>
-    <!-- Upper stem -->
-    <circle cx="18" cy="20" r="2.2"/><circle cx="24" cy="20" r="2.2"/>
-    <!-- Middle bar + Nothing Red dot -->
-    <circle cx="18" cy="26" r="2.2"/><circle cx="24" cy="26" r="2.2"/><circle cx="30" cy="26" r="2.2"/><circle cx="36" cy="26" r="2.2"/>
-    <circle cx="42" cy="26" r="2.5" fill="#d71921"/>
-    <!-- Lower stem -->
-    <circle cx="18" cy="32" r="2.2"/><circle cx="24" cy="32" r="2.2"/>
-    <!-- Bottom bar -->
-    <circle cx="18" cy="38" r="2.2"/><circle cx="24" cy="38" r="2.2"/><circle cx="30" cy="38" r="2.2"/><circle cx="36" cy="38" r="2.2"/><circle cx="42" cy="38" r="2.2"/><circle cx="46" cy="38" r="2.2"/>
+  <rect width="64" height="64" rx="16" fill="#0e0e10"/>
+  <g fill="#f2f2f5">
+    <circle cx="20" cy="14" r="3"/><circle cx="28" cy="14" r="3"/><circle cx="36" cy="14" r="3"/><circle cx="44" cy="14" r="3"/>
+    <circle cx="20" cy="21.5" r="3"/>
+    <circle cx="20" cy="29" r="3"/><circle cx="28" cy="29" r="3"/><circle cx="36" cy="29" r="3" fill="#d71921"/>
+    <circle cx="20" cy="36.5" r="3"/>
+    <circle cx="20" cy="44" r="3"/><circle cx="28" cy="44" r="3"/><circle cx="36" cy="44" r="3"/><circle cx="44" cy="44" r="3"/>
   </g>
-  <text x="32" y="54" text-anchor="middle" fill="#a1a1aa" font-family="ui-monospace, monospace" font-size="8.5" font-weight="700" letter-spacing="2">R2N</text>
+  <text x="32" y="56" text-anchor="middle" fill="#8e8e98" font-family="ui-monospace, monospace" font-size="7.2" font-weight="700" letter-spacing="2.2">R2N</text>
 </svg>

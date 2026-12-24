@@ -22,15 +22,17 @@ import java.util.regex.Pattern;
 
 /**
  * Lightweight AccessibilityService that runs alongside Google Password Manager (does NOT replace
- * Android's AutofillService). Detects websites, native apps, and Google Account / Gmail / WebView
- * password entry or password change screens, posting notification panel prompts to copy, save, or
- * update passwords.
+ * Android's AutofillService).
+ *
+ * Notifications are STRICTLY gated: they ONLY appear when BOTH a password field is visible on
+ * screen AND the soft keyboard (IME) is open. Simply browsing Facebook, Instagram, or websites
+ * without a password field + open keyboard will never trigger a notification.
  */
 public class EncryptoAccessibilityService extends AccessibilityService {
 
-    private static final long DEBOUNCE_MS = 320L;
-    private static final long STICKY_SAVE_WINDOW_MS = 90_000L; // Keep Save/Update prompt visible for 90s after password entry
-    private static final long PASSWORD_EVENT_WINDOW_MS = 12_000L;
+    private static final long DEBOUNCE_MS = 280L;
+    private static final long STICKY_SAVE_WINDOW_MS = 60_000L; // Hold Save/Update prompt 60s after typing a password
+    private static final long PASSWORD_EVENT_WINDOW_MS = 10_000L;
     private static final int MAX_DEPTH = 42;
     private static final int MAX_NODES = 700;
 
@@ -39,8 +41,8 @@ public class EncryptoAccessibilityService extends AccessibilityService {
     );
 
     private static final Map<String, String> BROWSER_URL_BAR_IDS = new HashMap<>();
-    // Note: Do NOT ignore com.google.android.gms or com.android.settings — Gmail / Google Account
-    // password change screens run inside com.google.android.gms or embedded Settings WebViews!
+    // Do NOT ignore com.google.android.gms or com.android.settings — Google Account / Gmail
+    // password change screens run inside them.
     private static final Set<String> IGNORED_PACKAGES = new HashSet<>(
         Arrays.asList(
             "com.kz1r2n.encrypto",
@@ -78,6 +80,7 @@ public class EncryptoAccessibilityService extends AccessibilityService {
     private String lastBrowserPackage = "";
     private String lastKnownBrowserDomain = "";
     private long lastPasswordEventAtMs = 0L;
+    private long lastPasswordTypedAtMs = 0L;
     private String lastPasswordEventPackage = "";
     private boolean lastPasswordEventWasChange = false;
     private String lastVisiblePasswordFromEvent = "";
@@ -101,6 +104,7 @@ public class EncryptoAccessibilityService extends AccessibilityService {
         if (
             type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
             type != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED &&
+            type != AccessibilityEvent.TYPE_WINDOWS_CHANGED &&
             type != AccessibilityEvent.TYPE_VIEW_FOCUSED &&
             type != AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED &&
             type != AccessibilityEvent.TYPE_VIEW_CLICKED
@@ -110,15 +114,16 @@ public class EncryptoAccessibilityService extends AccessibilityService {
 
         CharSequence pkgSeq = event.getPackageName();
         String pkg = pkgSeq != null ? pkgSeq.toString() : "";
-        if (IGNORED_PACKAGES.contains(pkg)) {
-            if ("com.kz1r2n.encrypto".equals(pkg)) {
-                // User opened Encrypto — clear sticky save timer
-                stickySaveUntilMs = 0L;
-            }
+        if ("com.kz1r2n.encrypto".equals(pkg)) {
+            stickySaveUntilMs = 0L;
             return;
         }
 
-        // Direct event-level password detection (works instantly even inside deep Chrome/Gmail WebViews!)
+        // Allow TYPE_WINDOWS_CHANGED (keyboard appearing/disappearing) even when pkg is empty or IME
+        if (type != AccessibilityEvent.TYPE_WINDOWS_CHANGED && IGNORED_PACKAGES.contains(pkg)) {
+            return;
+        }
+
         boolean eventIsPassword = event.isPassword();
         AccessibilityNodeInfo source = null;
         try {
@@ -147,16 +152,13 @@ public class EncryptoAccessibilityService extends AccessibilityService {
         }
 
         if (eventIsPassword) {
-            lastPasswordEventAtMs = System.currentTimeMillis();
-            lastPasswordEventPackage = pkg;
+            long now = System.currentTimeMillis();
+            lastPasswordEventAtMs = now;
+            if (!pkg.isEmpty()) {
+                lastPasswordEventPackage = pkg;
+            }
             if (type == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED) {
-                // Check event text too if password field is currently unmasked
-                if (event.getText() != null && !event.getText().isEmpty()) {
-                    String txt = event.getText().get(0).toString().trim();
-                    if (!txt.isEmpty() && !isMaskedBullets(txt) && txt.length() >= 4) {
-                        // Only capture if source was visible-password; otherwise leave empty
-                    }
-                }
+                lastPasswordTypedAtMs = now;
             }
         }
 
@@ -205,7 +207,6 @@ public class EncryptoAccessibilityService extends AccessibilityService {
                     lastBrowserPackage = packageName;
                     lastKnownBrowserDomain = detectedDomain;
                 } else if (packageName.equals(lastBrowserPackage) && !lastKnownBrowserDomain.isEmpty()) {
-                    // Chrome hides the URL bar while scrolling — preserve last known tab domain!
                     detectedDomain = lastKnownBrowserDomain;
                 }
             } else {
@@ -213,40 +214,47 @@ public class EncryptoAccessibilityService extends AccessibilityService {
                 lastKnownBrowserDomain = "";
             }
 
+            // Strictly require soft keyboard (IME) to be open before showing any login/save prompt!
+            boolean keyboardOpen = isKeyboardOpen();
+            if (!keyboardOpen) {
+                clearNonStickyNotification();
+                return;
+            }
+
             ScanResult scan = new ScanResult();
             scanWindowFields(root, 0, scan);
 
-            // Also honor direct event-level password detection from the last 12 seconds
+            long now = System.currentTimeMillis();
             boolean recentPasswordEvent =
-                (System.currentTimeMillis() - lastPasswordEventAtMs) < PASSWORD_EVENT_WINDOW_MS &&
+                (now - lastPasswordEventAtMs) < PASSWORD_EVENT_WINDOW_MS &&
                 packageName.equals(lastPasswordEventPackage);
+            boolean recentlyTypedPassword =
+                (now - lastPasswordTypedAtMs) < PASSWORD_EVENT_WINDOW_MS &&
+                packageName.equals(lastPasswordEventPackage);
+
             boolean hasPasswordField = scan.passwordFieldCount > 0 || recentPasswordEvent;
+
+            // Strictly require a password field to be present on screen!
+            // Browsing Facebook feed, chatting, or searching with keyboard open will NEVER trigger.
+            if (!hasPasswordField) {
+                clearNonStickyNotification();
+                return;
+            }
+
             boolean isPasswordChange =
                 scan.passwordFieldCount >= 2 ||
                 scan.hasPasswordChangeCue ||
                 (recentPasswordEvent && lastPasswordEventWasChange);
 
-            // Fallback domain from embedded WebView / URL text (e.g., myaccount.google.com)
             if (detectedDomain.isEmpty() && !scan.embeddedUrlDomain.isEmpty()) {
                 detectedDomain = scan.embeddedUrlDomain;
             }
 
-            // Detect Google Account / Gmail password management running in Play Services, Settings, or Gmail
             boolean isGoogleAccountContext =
                 "com.google.android.gms".equals(packageName) ||
                 "com.google.android.gm".equals(packageName) ||
                 scan.mentionsGoogleAccount ||
                 detectedDomain.endsWith("google.com");
-
-            // Ignore generic Android Settings screens unless a password/Google account flow is actually active
-            if ("com.android.settings".equals(packageName) && !hasPasswordField && !scan.mentionsGoogleAccount) {
-                clearNonStickyNotification();
-                return;
-            }
-            if ("com.google.android.gms".equals(packageName) && !hasPasswordField) {
-                clearNonStickyNotification();
-                return;
-            }
 
             String appLabel = getAppLabel(packageName);
             String siteTitle;
@@ -263,12 +271,6 @@ public class EncryptoAccessibilityService extends AccessibilityService {
 
             if (!detectedDomain.isEmpty()) {
                 detectedUrl = "https://" + detectedDomain;
-            }
-
-            // If in a browser with no domain AND no password field, do not disturb
-            if (isBrowser && detectedDomain.isEmpty() && !hasPasswordField) {
-                clearNonStickyNotification();
-                return;
             }
 
             String bestUsername = !scan.detectedUsername.isEmpty()
@@ -292,9 +294,11 @@ public class EncryptoAccessibilityService extends AccessibilityService {
                 isBrowser ? "" : packageName
             );
 
-            // Case 1: Password Change screen detected (e.g., changing Gmail / Google / site password!)
-            if (hasPasswordField && isPasswordChange) {
-                stickySaveUntilMs = System.currentTimeMillis() + STICKY_SAVE_WINDOW_MS;
+            // Case 1: Password Change screen (e.g., changing Gmail / Google / site password)
+            if (isPasswordChange) {
+                if (recentlyTypedPassword || scan.passwordFieldCount >= 2) {
+                    stickySaveUntilMs = now + STICKY_SAVE_WINDOW_MS;
+                }
                 if (matched != null) {
                     String sig = "update:" + matched.id + ":" + bestUsername;
                     if (!sig.equals(lastNotificationSignature)) {
@@ -327,13 +331,12 @@ public class EncryptoAccessibilityService extends AccessibilityService {
                 return;
             }
 
-            // Case 2: Matched saved vault entry (entering a saved site/app)
+            // Case 2: Matched saved vault entry AND password field visible AND keyboard open
             if (matched != null) {
-                // If user is typing a password on a matched site, still offer both Copy & Update!
-                if (hasPasswordField) {
-                    stickySaveUntilMs = System.currentTimeMillis() + STICKY_SAVE_WINDOW_MS;
+                if (recentlyTypedPassword) {
+                    stickySaveUntilMs = now + STICKY_SAVE_WINDOW_MS;
                 }
-                String sig = "copy:" + matched.id + ":" + hasPasswordField + ":" + bestUsername;
+                String sig = "copy:" + matched.id + ":" + bestUsername;
                 if (!sig.equals(lastNotificationSignature)) {
                     lastNotificationSignature = sig;
                     EncryptoNotificationHelper.showCopyNotification(
@@ -342,16 +345,18 @@ public class EncryptoAccessibilityService extends AccessibilityService {
                         siteTitle,
                         detectedUrl,
                         bestUsername,
-                        hasPasswordField,
+                        true,
                         contextKey
                     );
                 }
                 return;
             }
 
-            // Case 3: Unsaved site/app with a password field -> Ask to Save!
-            if (hasPasswordField && !siteTitle.isEmpty()) {
-                stickySaveUntilMs = System.currentTimeMillis() + STICKY_SAVE_WINDOW_MS;
+            // Case 3: Unsaved site/app with password field visible AND keyboard open -> Ask to Save
+            if (!siteTitle.isEmpty()) {
+                if (recentlyTypedPassword) {
+                    stickySaveUntilMs = now + STICKY_SAVE_WINDOW_MS;
+                }
                 String sig = "save:" + contextKey + ":" + bestUsername + ":" + (!bestVisiblePassword.isEmpty());
                 if (!sig.equals(lastNotificationSignature)) {
                     lastNotificationSignature = sig;
@@ -372,6 +377,20 @@ public class EncryptoAccessibilityService extends AccessibilityService {
         } finally {
             root.recycle();
         }
+    }
+
+    /**
+     * Returns true ONLY while the Android soft keyboard (IME) window is currently open on screen.
+     */
+    private boolean isKeyboardOpen() {
+        List<AccessibilityWindowInfo> windows = getWindows();
+        if (windows == null) return false;
+        for (AccessibilityWindowInfo win : windows) {
+            if (win != null && win.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private AccessibilityNodeInfo findBestApplicationRoot() {
@@ -402,7 +421,7 @@ public class EncryptoAccessibilityService extends AccessibilityService {
 
     private void clearNonStickyNotification() {
         if (System.currentTimeMillis() < stickySaveUntilMs) {
-            // Keep Save/Update notification visible after form submission/redirect!
+            // Keep Save/Update prompt visible briefly after user typed a password and hit Submit
             return;
         }
         if (!lastNotificationSignature.isEmpty()) {
