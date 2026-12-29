@@ -15,7 +15,15 @@
             android:label="@string/title_activity_main"
             android:theme="@style/AppTheme.NoActionBarLaunch"
             android:launchMode="singleTask"
-            android:exported="true" />
+            android:exported="true">
+
+            <!-- Allow Share -> Encrypto from Chrome or any app to send page title & URL -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
 
         <!-- Default Nothing-inspired Dark Launcher Icon -->
         <activity-alias
@@ -47,17 +55,30 @@
             </intent-filter>
         </activity-alias>
 
+        <!-- Official Android AutofillService (Play Protect & banking-app safe) -->
         <service
-            android:name=".assistant.EncryptoAccessibilityService"
-            android:exported="false"
-            android:label="@string/accessibility_service_label"
-            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            android:name=".assistant.EncryptoAutofillService"
+            android:exported="true"
+            android:label="@string/autofill_service_label"
+            android:permission="android.permission.BIND_AUTOFILL_SERVICE">
             <intent-filter>
-                <action android:name="android.accessibilityservice.AccessibilityService" />
+                <action android:name="android.service.autofill.AutofillService" />
             </intent-filter>
             <meta-data
-                android:name="android.accessibilityservice"
-                android:resource="@xml/encrypto_accessibility_service" />
+                android:name="android.autofill"
+                android:resource="@xml/encrypto_autofill_service" />
+        </service>
+
+        <!-- Play Protect-safe Quick Settings Tile in Notification Panel -->
+        <service
+            android:name=".assistant.EncryptoTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_stat_encrypto"
+            android:label="@string/quick_tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
         </service>
 
         <receiver
@@ -75,7 +96,7 @@
         </provider>
     </application>
 
-    <!-- Permissions -->
+    <!-- Standard Permissions (zero Accessibility / SMS / NotificationListener permissions) -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <uses-permission android:name="android.permission.USE_FINGERPRINT" />

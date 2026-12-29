@@ -1,17 +1,25 @@
 package com.kz1r2n.encrypto.assistant;
 
 import android.Manifest;
+import android.app.Activity;
+import android.app.StatusBarManager;
 import android.content.ClipData;
 import android.content.ClipDescription;
 import android.content.ClipboardManager;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.graphics.drawable.Icon;
 import android.net.Uri;
 import android.os.Build;
 import android.os.PersistableBundle;
 import android.provider.Settings;
-import android.text.TextUtils;
+import android.service.autofill.Dataset;
+import android.view.autofill.AutofillId;
+import android.view.autofill.AutofillManager;
+import android.view.autofill.AutofillValue;
+import android.widget.RemoteViews;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PermissionState;
@@ -21,10 +29,14 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
+import com.kz1r2n.encrypto.R;
 
 /**
- * Capacitor native bridge for Encrypto's Notification Panel Assistant,
- * sensitive clipboard copying (EXTRA_IS_SENSITIVE), and Settings shortcuts.
+ * Play Protect–safe Capacitor native bridge for:
+ * - Official Android AutofillService (fill + auto-save/update real passwords & site URLs)
+ * - Quick Settings Tile ("Encrypto") + Android 13+ 1-tap Add Tile prompt
+ * - Sensitive clipboard copying (EXTRA_IS_SENSITIVE)
+ * - Dynamic Nothing-inspired Dark / Light launcher icon switching
  */
 @CapacitorPlugin(
     name = "EncryptoAssistant",
@@ -36,6 +48,8 @@ public class EncryptoAssistantPlugin extends Plugin {
 
     private static volatile EncryptoAssistantPlugin activeInstance;
     private static volatile JSObject pendingAction;
+    private static volatile AutofillId activeAutofillUsernameId;
+    private static volatile AutofillId activeAutofillPasswordId;
 
     @Override
     public void load() {
@@ -52,9 +66,16 @@ public class EncryptoAssistantPlugin extends Plugin {
         super.handleOnDestroy();
     }
 
-    /**
-     * Called by MainActivity when launched or resumed via an Encrypto notification action.
-     */
+    public static void setActiveAutofillTarget(AutofillId usernameId, AutofillId passwordId) {
+        activeAutofillUsernameId = usernameId;
+        activeAutofillPasswordId = passwordId;
+    }
+
+    public static void clearActiveAutofillTarget() {
+        activeAutofillUsernameId = null;
+        activeAutofillPasswordId = null;
+    }
+
     public static void dispatchAction(JSObject action) {
         if (action == null) return;
         pendingAction = action;
@@ -75,16 +96,79 @@ public class EncryptoAssistantPlugin extends Plugin {
     public void clearIndex(PluginCall call) {
         EncryptoIndexStore.clearIndex(getContext());
         EncryptoNotificationHelper.cancelNotification(getContext());
+        clearActiveAutofillTarget();
         call.resolve();
     }
 
     @PluginMethod
     public void getStatus(PluginCall call) {
         Context ctx = getContext();
+        boolean autofillSupported = false;
+        boolean autofillEnabled = false;
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            AutofillManager afm = ctx.getSystemService(AutofillManager.class);
+            if (afm != null) {
+                autofillSupported = afm.isAutofillSupported();
+                autofillEnabled = afm.hasEnabledAutofillServices();
+            }
+        }
+
         JSObject ret = new JSObject();
-        ret.put("accessibilityEnabled", isAccessibilityServiceEnabled(ctx));
+        ret.put("autofillSupported", autofillSupported);
+        ret.put("autofillEnabled", autofillEnabled);
         ret.put("notificationsEnabled", EncryptoNotificationHelper.canPostNotifications(ctx));
+        ret.put("canRequestAddTile", Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU);
         ret.put("androidSdkInt", Build.VERSION.SDK_INT);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void openAutofillSettings(PluginCall call) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Intent intent = new Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE);
+            intent.setData(Uri.parse("package:" + getContext().getPackageName()));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            try {
+                getContext().startActivity(intent);
+                call.resolve();
+                return;
+            } catch (Exception ignored) {
+                // Fall back to general settings below
+            }
+        }
+        Intent fallback = new Intent(Settings.ACTION_SETTINGS);
+        fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        getContext().startActivity(fallback);
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void requestAddQuickTile(PluginCall call) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            StatusBarManager sbm = getContext().getSystemService(StatusBarManager.class);
+            if (sbm != null) {
+                ComponentName tileComponent = new ComponentName(getContext(), EncryptoTileService.class);
+                Icon icon = Icon.createWithResource(getContext(), R.drawable.ic_stat_encrypto);
+                sbm.requestAddTileService(
+                    tileComponent,
+                    "Encrypto",
+                    icon,
+                    getContext().getMainExecutor(),
+                    resultCode -> {
+                        JSObject ret = new JSObject();
+                        ret.put("resultCode", resultCode);
+                        ret.put("added", resultCode == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED ||
+                            resultCode == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED);
+                        call.resolve(ret);
+                    }
+                );
+                return;
+            }
+        }
+        JSObject ret = new JSObject();
+        ret.put("added", false);
+        ret.put("manualRequired", true);
         call.resolve(ret);
     }
 
@@ -115,23 +199,6 @@ public class EncryptoAssistantPlugin extends Plugin {
     }
 
     @PluginMethod
-    public void openAccessibilitySettings(PluginCall call) {
-        Intent intent = new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS);
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        getContext().startActivity(intent);
-        call.resolve();
-    }
-
-    @PluginMethod
-    public void openAppDetailsSettings(PluginCall call) {
-        Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
-        intent.setData(Uri.fromParts("package", getContext().getPackageName(), null));
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        getContext().startActivity(intent);
-        call.resolve();
-    }
-
-    @PluginMethod
     public void openNotificationSettings(PluginCall call) {
         Intent intent;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -143,6 +210,56 @@ public class EncryptoAssistantPlugin extends Plugin {
         }
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         getContext().startActivity(intent);
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void completeAutofill(PluginCall call) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || getActivity() == null) {
+            call.reject("Autofill is not active");
+            return;
+        }
+        AutofillId usernameId = activeAutofillUsernameId;
+        AutofillId passwordId = activeAutofillPasswordId;
+        clearActiveAutofillTarget();
+
+        if (usernameId == null && passwordId == null) {
+            call.reject("No active autofill fields");
+            return;
+        }
+
+        String username = call.getString("username", "");
+        String password = call.getString("password", "");
+        String title = call.getString("title", "Encrypto");
+
+        RemoteViews presentation = new RemoteViews(getContext().getPackageName(), R.layout.item_autofill_suggestion);
+        presentation.setTextViewText(R.id.autofill_title, title);
+        presentation.setTextViewText(R.id.autofill_subtitle, username);
+
+        Dataset.Builder builder = new Dataset.Builder(presentation);
+        if (usernameId != null && username != null && !username.isEmpty()) {
+            builder.setValue(usernameId, AutofillValue.forText(username));
+        }
+        if (passwordId != null && password != null && !password.isEmpty()) {
+            builder.setValue(passwordId, AutofillValue.forText(password));
+        }
+
+        Intent replyIntent = new Intent();
+        replyIntent.putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, builder.build());
+
+        Activity activity = getActivity();
+        activity.setResult(Activity.RESULT_OK, replyIntent);
+        call.resolve();
+        activity.finish();
+    }
+
+    @PluginMethod
+    public void cancelAutofill(PluginCall call) {
+        clearActiveAutofillTarget();
+        if (getActivity() != null) {
+            getActivity().setResult(Activity.RESULT_CANCELED);
+            getActivity().finish();
+        }
         call.resolve();
     }
 
@@ -159,10 +276,6 @@ public class EncryptoAssistantPlugin extends Plugin {
         call.resolve();
     }
 
-    /**
-     * Copies sensitive text (password) to the Android clipboard with EXTRA_IS_SENSITIVE
-     * so Android 13+ hides the plaintext password in clipboard previews/overlays.
-     */
     @PluginMethod
     public void copySensitive(PluginCall call) {
         String text = call.getString("text", "");
@@ -196,10 +309,10 @@ public class EncryptoAssistantPlugin extends Plugin {
     public void getIconTheme(PluginCall call) {
         Context ctx = getContext();
         String pkg = ctx.getPackageName();
-        android.content.pm.PackageManager pm = ctx.getPackageManager();
+        PackageManager pm = ctx.getPackageManager();
         ComponentName lightAlias = new ComponentName(pkg, pkg + ".LauncherLight");
         int lightState = pm.getComponentEnabledSetting(lightAlias);
-        boolean isLight = lightState == android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED;
+        boolean isLight = lightState == PackageManager.COMPONENT_ENABLED_STATE_ENABLED;
 
         JSObject ret = new JSObject();
         ret.put("theme", isLight ? "light" : "dark");
@@ -213,7 +326,7 @@ public class EncryptoAssistantPlugin extends Plugin {
 
         Context ctx = getContext();
         String pkg = ctx.getPackageName();
-        android.content.pm.PackageManager pm = ctx.getPackageManager();
+        PackageManager pm = ctx.getPackageManager();
 
         ComponentName darkAlias = new ComponentName(pkg, pkg + ".LauncherDark");
         ComponentName lightAlias = new ComponentName(pkg, pkg + ".LauncherLight");
@@ -221,46 +334,19 @@ public class EncryptoAssistantPlugin extends Plugin {
         ComponentName toEnable = useLight ? lightAlias : darkAlias;
         ComponentName toDisable = useLight ? darkAlias : lightAlias;
 
-        // Enable target alias first so Android launcher never loses the app entry
         pm.setComponentEnabledSetting(
             toEnable,
-            android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
-            android.content.pm.PackageManager.DONT_KILL_APP
+            PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+            PackageManager.DONT_KILL_APP
         );
         pm.setComponentEnabledSetting(
             toDisable,
-            android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
-            android.content.pm.PackageManager.DONT_KILL_APP
+            PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+            PackageManager.DONT_KILL_APP
         );
 
         JSObject ret = new JSObject();
         ret.put("theme", useLight ? "light" : "dark");
         call.resolve(ret);
-    }
-
-    private boolean isAccessibilityServiceEnabled(Context context) {
-        try {
-            int enabled = Settings.Secure.getInt(context.getContentResolver(), Settings.Secure.ACCESSIBILITY_ENABLED, 0);
-            if (enabled != 1) return false;
-
-            String settingValue = Settings.Secure.getString(
-                context.getContentResolver(),
-                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-            );
-            if (TextUtils.isEmpty(settingValue)) return false;
-
-            ComponentName expected = new ComponentName(context, EncryptoAccessibilityService.class);
-            TextUtils.SimpleStringSplitter splitter = new TextUtils.SimpleStringSplitter(':');
-            splitter.setString(settingValue);
-            while (splitter.hasNext()) {
-                ComponentName candidate = ComponentName.unflattenFromString(splitter.next());
-                if (expected.equals(candidate)) {
-                    return true;
-                }
-            }
-        } catch (Exception ignored) {
-            return false;
-        }
-        return false;
     }
 }

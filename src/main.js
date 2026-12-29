@@ -37,10 +37,12 @@ import {
   syncAssistantIndex,
   clearAssistantIndex,
   getAssistantStatus,
+  openAutofillSettings,
+  requestAddQuickTile,
   requestAssistantNotificationPermission,
-  openAccessibilitySettings,
-  openAppDetailsSettings,
   openNotificationSettings,
+  completeAutofill,
+  cancelAutofill,
   consumePendingAssistantAction,
   listenAssistantActions,
   minimizeToPreviousApp,
@@ -83,6 +85,8 @@ const state = {
   lockAutoPrompted: false,
   pendingAssistantAction: null,
   justUnlockedViaAuth: false,
+  autofillPickContext: null,
+  quickReturnMode: false,
 };
 
 /* ==========================================================================
@@ -268,6 +272,73 @@ async function processPendingAssistantAction() {
   const freshlyAuthenticated = state.justUnlockedViaAuth;
   state.justUnlockedViaAuth = false;
 
+  // 1. Official Android AutofillService selection (reads app name & website domain natively)
+  if (act.action === 'autofill_select') {
+    const targetItem = act.itemId ? state.items.find((x) => x.id === act.itemId) : null;
+    if (targetItem) {
+      if (freshlyAuthenticated) {
+        await completeAutofill({
+          title: targetItem.title,
+          username: targetItem.username,
+          password: targetItem.password,
+        });
+      } else {
+        openPerPasswordGate({ action: 'autofill', item: targetItem });
+      }
+      return;
+    }
+
+    // "Search Encrypto Vault" tapped from Autofill dropdown
+    state.autofillPickContext = {
+      title: act.title || formatUrlHost(act.url) || 'this app',
+      url: act.url || '',
+    };
+    state.searchQuery = act.url ? formatUrlHost(act.url).replace(/^www\./i, '') : act.title || '';
+    state.screen = 'vault';
+    render();
+    return;
+  }
+
+  // 2. Quick Settings Tile tapped from notification panel
+  if (act.action === 'quick_tile') {
+    state.quickReturnMode = true;
+    state.autofillPickContext = null;
+    state.screen = 'vault';
+    render();
+    return;
+  }
+
+  // 3. Share -> Encrypto from Chrome or any browser/app (exact page title + link!)
+  if (act.action === 'quick_share') {
+    const host = (act.domain || formatUrlHost(act.url) || '').toLowerCase();
+    const matched = host
+      ? state.items.find((x) => {
+          const itemHost = formatUrlHost(x.url).toLowerCase();
+          return (
+            (itemHost && (itemHost === host || host.endsWith('.' + itemHost) || itemHost.endsWith('.' + host))) ||
+            x.title.toLowerCase().includes(host.split('.')[0])
+          );
+        })
+      : null;
+
+    if (matched) {
+      state.quickReturnMode = true;
+      state.searchQuery = host || matched.title;
+      state.screen = 'vault';
+      render();
+      showToast(`Matched "${matched.title}" — tap Copy Pass to copy & return`, 'success', 3200);
+    } else {
+      openEntryModal(null, {
+        title: act.title || host || '',
+        url: act.url || '',
+        username: '',
+        password: '',
+      });
+    }
+    return;
+  }
+
+  // 4. Quick copy from notification
   if (act.action === 'quick_copy') {
     const targetItem = state.items.find((x) => x.id === act.itemId);
     if (!targetItem) {
@@ -291,6 +362,7 @@ async function processPendingAssistantAction() {
     return;
   }
 
+  // 5. Auto-save / update from Android AutofillService.onSaveRequest (includes real captured password!)
   if (act.action === 'quick_save') {
     let existing = act.itemId ? state.items.find((x) => x.id === act.itemId) : null;
     if (!existing && act.url) {
@@ -310,6 +382,7 @@ async function processPendingAssistantAction() {
     return;
   }
 
+  // 6. Generate & Save strong password
   if (act.action === 'quick_generate_save') {
     const generatedPassword = generateStrongPassword({
       length: 20,
@@ -812,11 +885,17 @@ function renderLockScreen(errorMessage = '') {
 
   const pending = state.pendingAssistantAction;
   const pendingBannerText = pending
-    ? pending.action === 'quick_copy'
-      ? `Unlock to copy password for ${pending.title || 'your account'} (hidden)`
-      : pending.action === 'quick_generate_save'
-        ? `Unlock to generate & save a strong password for ${pending.title || 'this login'}`
-        : `Unlock to save password for ${pending.title || 'this login'}`
+    ? pending.action === 'autofill_select'
+      ? `Unlock to autofill ${pending.title || 'your login'}`
+      : pending.action === 'quick_tile'
+        ? 'Unlock to copy or save a password'
+        : pending.action === 'quick_share'
+          ? `Unlock to open or save ${pending.title || pending.domain || 'shared site'}`
+          : pending.action === 'quick_copy'
+            ? `Unlock to copy password for ${pending.title || 'your account'} (hidden)`
+            : pending.action === 'quick_generate_save'
+              ? `Unlock to generate & save a strong password for ${pending.title || 'this login'}`
+              : `Unlock to save captured password for ${pending.title || 'this login'}`
     : '';
 
   appRoot.innerHTML = `
@@ -996,6 +1075,20 @@ function renderVaultScreen() {
         </div>
       </header>
 
+      ${
+        state.autofillPickContext
+          ? `<div class="info-banner row-between" style="margin-bottom:12px;">
+              <span>Select a password to autofill into <strong>${escapeHtml(state.autofillPickContext.title)}</strong></span>
+              <button id="btn-cancel-autofill" type="button" class="btn btn-ghost btn-sm" style="height:28px; padding:0 8px;">Cancel</button>
+            </div>`
+          : state.quickReturnMode
+            ? `<div class="info-banner row-between" style="margin-bottom:12px;">
+                <span>Quick Tile active — tap <strong>Copy Pass</strong> to copy hidden & return.</span>
+                <button id="btn-dismiss-quick-mode" type="button" class="btn btn-ghost btn-sm" style="height:28px; padding:0 8px;">Done</button>
+              </div>`
+            : ''
+      }
+
       <div class="search-box">
         <span class="search-icon">${icons.search(17)}</span>
         <input
@@ -1020,6 +1113,17 @@ function renderVaultScreen() {
       </button>
     </main>
   `;
+
+  document.getElementById('btn-cancel-autofill')?.addEventListener('click', async () => {
+    state.autofillPickContext = null;
+    await cancelAutofill();
+    render();
+  });
+
+  document.getElementById('btn-dismiss-quick-mode')?.addEventListener('click', () => {
+    state.quickReturnMode = false;
+    render();
+  });
 
   const searchInput = document.getElementById('vault-search');
   const clearSearchBtn = document.getElementById('btn-clear-search');
@@ -1138,11 +1242,15 @@ function renderVaultListOnly() {
           <div class="entry-actions">
             <div class="entry-actions-left">
               ${
-                item.username
-                  ? `<button type="button" class="chip-btn" data-action="copy-username">
-                      ${icons.copy(14)} Copy User
+                state.autofillPickContext
+                  ? `<button type="button" class="chip-btn protected" data-action="autofill-entry">
+                      ${icons.key(14)} Fill Now
                     </button>`
-                  : ''
+                  : item.username
+                    ? `<button type="button" class="chip-btn" data-action="copy-username">
+                        ${icons.copy(14)} Copy User
+                      </button>`
+                    : ''
               }
             </div>
             <div class="entry-actions-right">
@@ -1165,6 +1273,10 @@ function renderVaultListOnly() {
     const item = state.items.find((x) => x.id === id);
     if (!item) return;
 
+    card.querySelector('[data-action="autofill-entry"]')?.addEventListener('click', () => {
+      openPerPasswordGate({ action: 'autofill', item });
+    });
+
     card.querySelector('[data-action="copy-username"]')?.addEventListener('click', async () => {
       await copyToClipboard(item.username);
       showToast('Username copied', 'success');
@@ -1179,7 +1291,11 @@ function renderVaultListOnly() {
     });
 
     card.querySelector('[data-action="copy-password"]')?.addEventListener('click', () => {
-      openPerPasswordGate({ action: 'copy', item });
+      openPerPasswordGate({
+        action: 'copy',
+        item,
+        returnAfterCopy: Boolean(state.quickReturnMode),
+      });
     });
 
     card.querySelector('[data-action="edit"]')?.addEventListener('click', () => {
@@ -1249,7 +1365,12 @@ function openPerPasswordGate({ action, item, returnAfterCopy = false }) {
   const cfg = state.securityConfig || { pinLength: 4, biometricEnabled: false, biometricLabel: 'Fingerprint' };
   const bioEnabled = Boolean(cfg.biometricEnabled);
   const bioLabel = cfg.biometricLabel || 'Fingerprint';
-  const actionLabel = action === 'copy' ? 'Copy Password' : 'Reveal Password';
+  const actionLabel =
+    action === 'autofill'
+      ? 'Autofill Password'
+      : action === 'copy'
+        ? 'Copy Password'
+        : 'Reveal Password';
 
   let gateMode = bioEnabled ? 'biometric' : 'pin';
   let gatePinPad = null;
@@ -1268,10 +1389,18 @@ function openPerPasswordGate({ action, item, returnAfterCopy = false }) {
 
   async function onVerified() {
     closeModal();
-    if (action === 'copy') {
+    if (action === 'autofill') {
+      state.autofillPickContext = null;
+      await completeAutofill({
+        title: item.title,
+        username: item.username,
+        password: item.password,
+      });
+    } else if (action === 'copy') {
       await copyToClipboard(item.password, { sensitive: true });
       showToast(`Password for "${item.title}" copied (hidden)`, 'success');
       if (returnAfterCopy) {
+        state.quickReturnMode = false;
         setTimeout(() => minimizeToPreviousApp(), 450);
       }
     } else {
@@ -1633,7 +1762,7 @@ async function renderSettingsScreen() {
   state.iconTheme = iconTheme;
   const ast = state.assistantStatus || {
     supported: false,
-    accessibilityEnabled: false,
+    autofillEnabled: false,
     notificationsEnabled: false,
     androidSdkInt: 0,
   };
@@ -1699,14 +1828,12 @@ async function renderSettingsScreen() {
           </div>
         </div>
 
-        <div class="settings-label">Notification Panel Assistant</div>
+        <div class="settings-label">Autofill & Quick Panel Tile</div>
         <div class="card card-stack" style="padding:14px 16px;">
-          <div class="row-between">
-            <div class="settings-row-info">
-              <div class="settings-row-title">Side-by-Side Password Prompts</div>
-              <div class="settings-row-desc">
-                Shows quiet copy & save prompts in your notification panel while keeping Google Password Manager active.
-              </div>
+          <div class="settings-row-info">
+            <div class="settings-row-title">Play Protect & Banking-Safe Integration</div>
+            <div class="settings-row-desc">
+              Uses official Android Autofill (reads app names, links & passwords natively) plus a 1-tap Quick Settings Tile & Chrome Share — zero Accessibility permissions required.
             </div>
           </div>
 
@@ -1714,37 +1841,28 @@ async function renderSettingsScreen() {
             ast.supported
               ? `
             <div class="row-gap" style="flex-wrap:wrap;">
-              <span class="pill ${ast.notificationsEnabled ? 'success' : 'warning'}">
-                Notifications: ${ast.notificationsEnabled ? 'Enabled' : 'Off'}
+              <span class="pill ${ast.autofillEnabled ? 'success' : 'warning'}">
+                System Autofill: ${ast.autofillEnabled ? 'Active' : 'Off'}
               </span>
-              <span class="pill ${ast.accessibilityEnabled ? 'success' : 'warning'}">
-                Assistant Service: ${ast.accessibilityEnabled ? 'Active' : 'Off'}
-              </span>
+              <span class="pill success">Play Protect Safe</span>
             </div>
 
             <div class="card-stack" style="gap:8px;">
-              <button id="btn-assistant-notif" type="button" class="btn btn-secondary btn-sm btn-full">
-                ${ast.notificationsEnabled ? 'Notification Settings' : '1. Allow Notifications'}
-              </button>
-              ${
-                !ast.accessibilityEnabled && ast.androidSdkInt >= 33
-                  ? `<button id="btn-assistant-restricted" type="button" class="btn btn-secondary btn-sm btn-full">
-                      2. Open App Info (⋮ → Allow Restricted Settings)
-                    </button>`
-                  : ''
-              }
-              <button id="btn-assistant-access" type="button" class="btn ${
-                ast.accessibilityEnabled ? 'btn-secondary' : 'btn-primary'
+              <button id="btn-enable-autofill" type="button" class="btn ${
+                ast.autofillEnabled ? 'btn-secondary' : 'btn-primary'
               } btn-sm btn-full">
-                ${
-                  ast.accessibilityEnabled
-                    ? 'Manage Notification Assistant (Accessibility)'
-                    : ast.androidSdkInt >= 33
-                      ? '3. Enable Encrypto Notification Assistant'
-                      : '2. Enable Encrypto Notification Assistant'
-                }
+                ${ast.autofillEnabled ? 'Manage Android Autofill Service' : 'Enable Encrypto Autofill (Auto-Save & Fill)'}
+              </button>
+              <button id="btn-add-quick-tile" type="button" class="btn btn-secondary btn-sm btn-full">
+                Add "Encrypto" Quick Settings Tile
+              </button>
+              <button id="btn-assistant-notif" type="button" class="btn btn-secondary btn-sm btn-full">
+                ${ast.notificationsEnabled ? 'Notification Settings' : 'Allow Notifications'}
               </button>
             </div>
+            <p class="text-muted" style="margin:0; font-size:12px;">
+              Tip: In Chrome, enable <strong>Settings → Autofill Services → Autofill using another service</strong> for automatic web password capture, or use <strong>Share → Encrypto</strong> from any Chrome tab anytime while keeping Google Password Manager active.
+            </p>
           `
               : `<div class="text-muted" style="font-size:12.5px;">Available in the Android APK build.</div>`
           }
@@ -1827,6 +1945,19 @@ async function renderSettingsScreen() {
     });
   });
 
+  document.getElementById('btn-enable-autofill')?.addEventListener('click', async () => {
+    await withNativeOverlay(() => openAutofillSettings());
+  });
+
+  document.getElementById('btn-add-quick-tile')?.addEventListener('click', async () => {
+    const res = await withNativeOverlay(() => requestAddQuickTile());
+    if (res?.added) {
+      showToast('Encrypto tile added to your Quick Settings panel!', 'success');
+    } else {
+      showToast('Pull down Quick Settings → Edit (pencil) → drag "Encrypto" tile up', 'default', 4200);
+    }
+  });
+
   document.getElementById('btn-assistant-notif')?.addEventListener('click', async () => {
     if (ast.notificationsEnabled) {
       await withNativeOverlay(() => openNotificationSettings());
@@ -1837,16 +1968,6 @@ async function renderSettingsScreen() {
       await withNativeOverlay(() => openNotificationSettings());
     }
     renderSettingsScreen();
-  });
-
-  document.getElementById('btn-assistant-restricted')?.addEventListener('click', async () => {
-    showToast('Tap ⋮ (top right) → Allow restricted settings', 'default', 4000);
-    await withNativeOverlay(() => openAppDetailsSettings());
-  });
-
-  document.getElementById('btn-assistant-access')?.addEventListener('click', async () => {
-    showToast('Enable "Encrypto Notification Assistant" under Downloaded apps', 'default', 4000);
-    await withNativeOverlay(() => openAccessibilitySettings());
   });
 
   document.getElementById('btn-toggle-biometric')?.addEventListener('click', async () => {

@@ -1,15 +1,17 @@
 /**
- * JS Bridge for Encrypto's Native Android Notification Panel Assistant
+ * JS Bridge for Encrypto's Play Protect–Safe Native Android Integration
  *
- * Keeps Google Password Manager untouched while offering:
- * - Quiet notification panel "Copy Password" prompt when opening a matching site or app
- * - Quiet notification panel "Save / Generate & Save" prompt on login/signup pages
+ * - Official Android AutofillService (reads app names, website URLs, and masked passwords cleanly)
+ * - Quick Settings Tile in the notification panel (1-tap vault access anywhere)
+ * - Share-to-Encrypto (Share page title & URL from Chrome directly to Encrypto)
  * - Android 13+ EXTRA_IS_SENSITIVE hidden clipboard copying
+ * - Dynamic Nothing-inspired Dark / Light launcher icon switching
  */
 
 import { Capacitor, registerPlugin } from '@capacitor/core';
 
 const EncryptoAssistant = registerPlugin('EncryptoAssistant');
+const ICON_THEME_STORAGE_KEY = 'encrypto_icon_theme';
 
 function extractDomain(url) {
   if (!url) return '';
@@ -28,7 +30,7 @@ export function isAndroidNative() {
 
 /**
  * Sync ONLY non-secret metadata (id, title, username, url, domain) to Android's local
- * notification lookup store. Passwords are NEVER included.
+ * Autofill matching index. Passwords are NEVER included.
  */
 export async function syncAssistantIndex(items) {
   if (!isAndroidNative()) return;
@@ -59,8 +61,10 @@ export async function getAssistantStatus() {
   if (!isAndroidNative()) {
     return {
       supported: false,
-      accessibilityEnabled: false,
+      autofillSupported: false,
+      autofillEnabled: false,
       notificationsEnabled: false,
+      canRequestAddTile: false,
       androidSdkInt: 0,
     };
   }
@@ -68,17 +72,35 @@ export async function getAssistantStatus() {
     const res = await EncryptoAssistant.getStatus();
     return {
       supported: true,
-      accessibilityEnabled: Boolean(res?.accessibilityEnabled),
+      autofillSupported: Boolean(res?.autofillSupported),
+      autofillEnabled: Boolean(res?.autofillEnabled),
       notificationsEnabled: Boolean(res?.notificationsEnabled),
+      canRequestAddTile: Boolean(res?.canRequestAddTile),
       androidSdkInt: Number(res?.androidSdkInt) || 0,
     };
   } catch {
     return {
       supported: true,
-      accessibilityEnabled: false,
+      autofillSupported: false,
+      autofillEnabled: false,
       notificationsEnabled: false,
+      canRequestAddTile: false,
       androidSdkInt: 0,
     };
+  }
+}
+
+export async function openAutofillSettings() {
+  if (!isAndroidNative()) return;
+  await EncryptoAssistant.openAutofillSettings();
+}
+
+export async function requestAddQuickTile() {
+  if (!isAndroidNative()) return { added: false, manualRequired: true };
+  try {
+    return await EncryptoAssistant.requestAddQuickTile();
+  } catch {
+    return { added: false, manualRequired: true };
   }
 }
 
@@ -92,19 +114,27 @@ export async function requestAssistantNotificationPermission() {
   }
 }
 
-export async function openAccessibilitySettings() {
-  if (!isAndroidNative()) return;
-  await EncryptoAssistant.openAccessibilitySettings();
-}
-
-export async function openAppDetailsSettings() {
-  if (!isAndroidNative()) return;
-  await EncryptoAssistant.openAppDetailsSettings();
-}
-
 export async function openNotificationSettings() {
   if (!isAndroidNative()) return;
   await EncryptoAssistant.openNotificationSettings();
+}
+
+export async function completeAutofill({ title, username, password }) {
+  if (!isAndroidNative()) return;
+  await EncryptoAssistant.completeAutofill({
+    title: String(title || 'Encrypto'),
+    username: String(username || ''),
+    password: String(password || ''),
+  });
+}
+
+export async function cancelAutofill() {
+  if (!isAndroidNative()) return;
+  try {
+    await EncryptoAssistant.cancelAutofill();
+  } catch {
+    // Ignore
+  }
 }
 
 export async function consumePendingAssistantAction() {
@@ -144,10 +174,6 @@ export function listenAssistantActions(callback) {
   };
 }
 
-/**
- * Copy a password to the Android clipboard marked EXTRA_IS_SENSITIVE so Android hides it
- * as dots in clipboard popups and keyboard history.
- */
 export async function copySensitiveAndroid(text) {
   if (!isAndroidNative()) return false;
   try {
@@ -158,9 +184,6 @@ export async function copySensitiveAndroid(text) {
   }
 }
 
-/**
- * Return smoothly to the previous app (e.g. Chrome or the login app) after copying a password.
- */
 export async function minimizeToPreviousApp() {
   if (!isAndroidNative()) return;
   try {
@@ -169,8 +192,6 @@ export async function minimizeToPreviousApp() {
     // Non-fatal
   }
 }
-
-const ICON_THEME_STORAGE_KEY = 'encrypto_icon_theme';
 
 export async function getAppIconTheme() {
   if (isAndroidNative()) {

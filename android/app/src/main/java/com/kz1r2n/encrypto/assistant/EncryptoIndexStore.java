@@ -168,6 +168,40 @@ public final class EncryptoIndexStore {
     }
 
     /**
+     * Match a foreground website domain or Android app against the local metadata index and return
+     * all qualifying entries sorted by relevance (highest first).
+     */
+    public static List<IndexEntry> findAllMatches(
+        Context context,
+        String detectedDomain,
+        String appLabel,
+        String packageName
+    ) {
+        List<IndexEntry> entries = loadIndex(context);
+        List<IndexEntry> matched = new ArrayList<>();
+        List<Integer> scores = new ArrayList<>();
+        if (entries.isEmpty()) return matched;
+
+        String normDomain = normalizeDomain(detectedDomain);
+        String targetCore = extractCoreBrand(normDomain);
+        String normApp = appLabel != null ? appLabel.trim().toLowerCase(Locale.US) : "";
+        String normPkg = packageName != null ? packageName.trim().toLowerCase(Locale.US) : "";
+
+        for (IndexEntry entry : entries) {
+            int score = scoreEntry(entry, normDomain, targetCore, normApp, normPkg);
+            if (score >= 70) {
+                int insertAt = 0;
+                while (insertAt < scores.size() && scores.get(insertAt) >= score) {
+                    insertAt++;
+                }
+                scores.add(insertAt, score);
+                matched.add(insertAt, entry);
+            }
+        }
+        return matched;
+    }
+
+    /**
      * Match a foreground website domain or Android app against the local metadata index.
      */
     public static IndexEntry findBestMatch(
@@ -176,67 +210,57 @@ public final class EncryptoIndexStore {
         String appLabel,
         String packageName
     ) {
-        List<IndexEntry> entries = loadIndex(context);
-        if (entries.isEmpty()) return null;
+        List<IndexEntry> all = findAllMatches(context, detectedDomain, appLabel, packageName);
+        return all.isEmpty() ? null : all.get(0);
+    }
 
-        String normDomain = normalizeDomain(detectedDomain);
-        String targetCore = extractCoreBrand(normDomain);
-        String normApp = appLabel != null ? appLabel.trim().toLowerCase(Locale.US) : "";
-        String normPkg = packageName != null ? packageName.trim().toLowerCase(Locale.US) : "";
+    private static int scoreEntry(
+        IndexEntry entry,
+        String normDomain,
+        String targetCore,
+        String normApp,
+        String normPkg
+    ) {
+        int score = 0;
+        String entryDomain = normalizeDomain(entry.domain.isEmpty() ? entry.url : entry.domain);
+        String entryCore = extractCoreBrand(entryDomain);
+        String entryTitle = entry.title.trim().toLowerCase(Locale.US);
 
-        IndexEntry best = null;
-        int bestScore = 0;
-
-        for (IndexEntry entry : entries) {
-            int score = 0;
-            String entryDomain = normalizeDomain(entry.domain.isEmpty() ? entry.url : entry.domain);
-            String entryCore = extractCoreBrand(entryDomain);
-            String entryTitle = entry.title.trim().toLowerCase(Locale.US);
-
-            if (!normDomain.isEmpty()) {
-                // Website matching (Chrome / browsers)
-                if (!entryDomain.isEmpty()) {
-                    if (normDomain.equals(entryDomain)) {
-                        score = 100;
-                    } else if (normDomain.endsWith("." + entryDomain) || entryDomain.endsWith("." + normDomain)) {
-                        score = 90;
-                    } else if (!targetCore.isEmpty() && targetCore.length() >= 3 && targetCore.equals(entryCore)) {
-                        score = 80;
-                    }
-                }
-                if (score == 0 && !targetCore.isEmpty() && targetCore.length() >= 3 && !entryTitle.isEmpty()) {
-                    if (entryTitle.equals(targetCore) || entryTitle.contains(targetCore)) {
-                        score = 70;
-                    }
-                }
-            } else {
-                // Native Android app matching
-                if (!normApp.isEmpty() && normApp.length() >= 3) {
-                    if (entryTitle.equals(normApp)) {
-                        score = 95;
-                    } else if (!entryCore.isEmpty() && entryCore.equals(normApp.replaceAll("\\s+", ""))) {
-                        score = 88;
-                    } else if (entryTitle.contains(normApp) || (entryTitle.length() >= 3 && normApp.contains(entryTitle))) {
-                        score = 75;
-                    }
-                }
-                if (score == 0 && !normPkg.isEmpty() && !entryCore.isEmpty() && entryCore.length() >= 3) {
-                    String[] pkgTokens = normPkg.split("\\.");
-                    for (String token : pkgTokens) {
-                        if (token.equals(entryCore)) {
-                            score = 82;
-                            break;
-                        }
-                    }
+        if (!normDomain.isEmpty()) {
+            if (!entryDomain.isEmpty()) {
+                if (normDomain.equals(entryDomain)) {
+                    score = 100;
+                } else if (normDomain.endsWith("." + entryDomain) || entryDomain.endsWith("." + normDomain)) {
+                    score = 90;
+                } else if (!targetCore.isEmpty() && targetCore.length() >= 3 && targetCore.equals(entryCore)) {
+                    score = 80;
                 }
             }
-
-            if (score > bestScore) {
-                bestScore = score;
-                best = entry;
+            if (score == 0 && !targetCore.isEmpty() && targetCore.length() >= 3 && !entryTitle.isEmpty()) {
+                if (entryTitle.equals(targetCore) || entryTitle.contains(targetCore)) {
+                    score = 70;
+                }
+            }
+        } else {
+            if (!normApp.isEmpty() && normApp.length() >= 3) {
+                if (entryTitle.equals(normApp)) {
+                    score = 95;
+                } else if (!entryCore.isEmpty() && entryCore.equals(normApp.replaceAll("\\s+", ""))) {
+                    score = 88;
+                } else if (entryTitle.contains(normApp) || (entryTitle.length() >= 3 && normApp.contains(entryTitle))) {
+                    score = 75;
+                }
+            }
+            if (score == 0 && !normPkg.isEmpty() && !entryCore.isEmpty() && entryCore.length() >= 3) {
+                String[] pkgTokens = normPkg.split("\\.");
+                for (String token : pkgTokens) {
+                    if (token.equals(entryCore)) {
+                        score = 82;
+                        break;
+                    }
+                }
             }
         }
-
-        return bestScore >= 70 ? best : null;
+        return score;
     }
 }
